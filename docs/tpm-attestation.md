@@ -13,7 +13,7 @@ The [walkthrough](roles-anywhere.md#tpm-attestation-recommended) has the command
 ## TPM building blocks
 
 - **Endorsement key (EK):** the TPM's identity key, derived from the TPM's endorsement seed, so it comes out the same every time it's created. The EK can decrypt but never sign.
-- **EK certificate:** the manufacturer's certificate for the EK's public key, stored in the TPM's non-volatile memory. The ECC one is at NV index `0x1c0000a`.
+- **EK certificate:** the manufacturer's certificate for the EK's public key, stored in the TPM's non-volatile memory. The P-384 one is at NV index `0x1c00016`.
 - **Attestation key (AK):** a signing key created inside the TPM with the EK as its parent. It is *restricted*: the TPM signs with it only data the TPM produced itself.
 - **`TPM_GENERATED_VALUE`:** a magic number at the start of every statement the TPM produces. The TPM refuses to sign external data with a restricted key if that data starts with this value, so nothing outside the TPM can forge a statement.
 - **Name:** the hash of an object's public area, which includes its public key and its attributes. A name commits to one exact key with one exact set of attributes.
@@ -49,8 +49,8 @@ Enrollment pins a host's TPM to a CN.
 It requires a secure channel between the host and the CA, such as SSH with a verified host key.
 Anyone who can replace `ek.crt` and `ak.pub` in transit can enroll a software EK and AK, answer the challenge, and then forge attestations that pass every check in `sign`.
 
-1. **Host, `tpm-attest.sh keys`:** creates the AK under the ECC EK, reads the EK certificate from NV, and checks the certificate is for the EK this TPM derives. It sends `ek.crt` and `ak.pub` to the CA; `ak.priv`, wrapped by the TPM, stays on the host.
-2. **CA, `enclave-ca tpm-challenge`:** checks that the AK is a restricted ECDSA P-256 signing key with SHA-256, generated in the TPM (`fixedTPM`, `fixedParent`, `sensitiveDataOrigin`, `restricted`, `sign`, not `decrypt`). It then runs MakeCredential in software: a random secret wrapped to the EK and bound to the AK's name. It writes the pending enrollment, with the secret's SHA-256, and the challenge.
+1. **Host, `tpm-attest.sh keys`:** creates the AK under the P-384 EK, reads the EK certificate from NV, and checks the certificate is for the EK this TPM derives. It sends `ek.crt` and `ak.pub` to the CA; `ak.priv`, wrapped by the TPM, stays on the host.
+2. **CA, `enclave-ca tpm-challenge`:** checks that the AK is a restricted ECDSA P-384 signing key with SHA-384, generated in the TPM (`fixedTPM`, `fixedParent`, `sensitiveDataOrigin`, `restricted`, `sign`, not `decrypt`). It then runs MakeCredential in software: a random secret wrapped to the EK and bound to the AK's name. It writes the pending enrollment, with the secret's SHA-256, and the challenge.
 3. **Host, `tpm-attest.sh activate`:** loads the AK and runs ActivateCredential, which recovers the secret only if this TPM holds that EK and that AK.
 4. **CA, `enclave-ca tpm-enroll`:** compares the recovered secret's hash with the pending one and marks the enrollment complete.
 

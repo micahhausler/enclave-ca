@@ -68,10 +68,11 @@ The [walkthrough](docs/roles-anywhere.md) has every command, and the [design doc
 
 ## Requirements
 
-- macOS 13 or later, on an Apple silicon Mac.
-- Xcode or the Swift toolchain to build.
+- macOS 26 or later, on an Apple silicon Mac.
+- Xcode 26 or a Swift 6.2 toolchain to build.
 - An AWS account with IAM Roles Anywhere, and the AWS CLI to create the trust anchor, role, and Roles Anywhere profile.
-- On Linux hosts: a TPM 2.0, `tpm2-tools`, `tpm2-openssl`, and `aws_signing_helper`.
+- OpenSSL 3.5 or later to check certificates with `openssl verify`; macOS's own `openssl` can't read ML-DSA.
+- On Linux hosts: a TPM 2.0 with P-384, `tpm2-tools` (tested with 5.7), `tpm2-openssl`, and `aws_signing_helper`. TPM attestation also needs the TPM's P-384 EK certificate.
 
 ## Install
 
@@ -82,6 +83,9 @@ brew tap micahhausler/enclave-ca https://github.com/micahhausler/enclave-ca
 brew trust micahhausler/enclave-ca
 brew install enclave-ca
 ```
+
+Version 0.1 made P-256 keys, which later versions can't use.
+Keep 0.1 installed until every client has a certificate from a new root.
 
 Homebrew refuses to load formulae from a tap until `brew trust` marks it trusted.
 
@@ -117,12 +121,13 @@ For a key that prompts, `--cache` keeps the credentials in the login keychain un
 
 ## What gets issued
 
-Root: P-256, ECDSA-SHA256, `CA:TRUE, pathlen:0` (critical), `keyCertSign, cRLSign` (critical), SKI, random 160-bit serial.
+Root: ML-DSA-65, `CA:TRUE, pathlen:0` (critical), `keyCertSign, cRLSign` (critical), SKI, random 160-bit serial.
 
-Leaf: the CSR's public key with every other field set by the CA (subject `CN=<name>`, or `OU=tpm-ek-pinned, CN=<name>` when TPM-attested):
+Leaf: signed with ML-DSA-65, for the CSR's public key, with every other field set by the CA (subject `CN=<name>`, or `OU=tpm-ek-pinned, CN=<name>` when TPM-attested):
 `CA:FALSE` (critical), `digitalSignature` (critical), `clientAuth`, SKI, AKI, random serial.
 Requested extensions in the CSR are ignored.
-`sign` refuses a CSR whose self-signature doesn't verify, whose subject isn't exactly `CN=<name>`, or that would outlive the root.
+The CSR's key is ML-DSA-65 or ML-DSA-87 (recommended), or P-384 or P-521 for hardware without ML-DSA, such as a TPM.
+`sign` refuses a CSR with any other key, whose self-signature doesn't verify, whose subject isn't exactly `CN=<name>`, or that would outlive the root.
 
 These meet the [Roles Anywhere certificate requirements](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/trust-model.html).
 
@@ -136,7 +141,7 @@ These meet the [Roles Anywhere certificate requirements](https://docs.aws.amazon
 ## Dependencies
 
 Apple's [swift-certificates](https://github.com/apple/swift-certificates) (pinned exactly in `Package.swift`), which brings in `swift-asn1` and `swift-crypto`.
-Signing goes through CryptoKit's `SecureEnclave.P256`.
+Signing goes through CryptoKit's `SecureEnclave.MLDSA65`.
 
 ## License
 

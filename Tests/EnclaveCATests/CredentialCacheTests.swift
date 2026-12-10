@@ -25,7 +25,7 @@ func credentials(expiring: String) -> Data {
 }
 
 func testLeaf() throws -> Certificate {
-    let caKey = softwareKey()
+    let caKey = try softwareKey()
     let root = try makeRoot(key: caKey, commonName: "Test Root", days: 3650, now: now)
     return try signLeaf(csr: makeCSR(cn: "mac"), caCert: root, caKey: caKey, commonName: "mac", days: 365, now: now)
 }

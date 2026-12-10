@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test against real IAM Roles Anywhere.
 #
-# Needs a Mac with a Secure Enclave, the AWS CLI, OpenSSL 3, and jq,
+# Needs a Mac with a Secure Enclave, the AWS CLI, OpenSSL 3.5 or later, and jq,
 # and AWS credentials allowed to manage IAM roles and Roles Anywhere.
 #
 #   AWS_PROFILE=admin scripts/e2e.sh            # openssl CA, no prompts
@@ -42,7 +42,7 @@ cleanup() {
 trap cleanup EXIT
 
 for tool in aws jq; do command -v "$tool" >/dev/null || fail "$tool not found"; done
-openssl version | grep -q '^OpenSSL 3' || fail "need OpenSSL 3 (got: $(openssl version))"
+openssl list -signature-algorithms | grep -q ML-DSA-65 || fail "need OpenSSL 3.5 or later (got: $(openssl version))"
 
 log "build"
 (cd "$ROOT" && swift build -c release >&2)
@@ -63,13 +63,13 @@ if "$BIN" client-key --key client.key --csr other.csr --cn "$CN" 2>/dev/null; th
 log "issue leaf ($E2E_CA CA)"
 case $E2E_CA in
 openssl)
-    openssl req -x509 -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    openssl req -x509 -new -newkey ML-DSA-65 -nodes \
         -keyout ca.pem -out ca.crt -days 2 -subj "/CN=$NAME CA" \
         -addext basicConstraints=critical,CA:TRUE,pathlen:0 \
         -addext keyUsage=critical,keyCertSign,cRLSign 2>/dev/null
     printf '%s\n' basicConstraints=critical,CA:FALSE keyUsage=critical,digitalSignature \
         extendedKeyUsage=clientAuth subjectKeyIdentifier=hash authorityKeyIdentifier=keyid >leaf.ext
-    openssl x509 -req -in client.csr -CA ca.crt -CAkey ca.pem -days 1 -sha256 \
+    openssl x509 -req -in client.csr -CA ca.crt -CAkey ca.pem -days 1 \
         -extfile leaf.ext -out client.crt 2>/dev/null
     ;;
 enclave)
