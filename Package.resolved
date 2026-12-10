@@ -1,5 +1,5 @@
 {
-  "originHash" : "08cd617350c60e0820c71dbbe8f1e1fabf46c6d08941aa27ab52e2415140ea26",
+  "originHash" : "c583324332a3fd6de566e5495a94a5bc35f4275f96818d15fc6518078b0a1aca",
   "pins" : [
     {
       "identity" : "swift-asn1",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-certificates.git",
       "state" : {
-        "revision" : "84f03fafeca28c19f5fc4b528df3d22ce8896bd7",
-        "version" : "1.21.1"
+        "revision" : "64101f4859486cba9480e325a1faeac9343a1300",
+        "version" : "1.22.0"
       }
     },
     {

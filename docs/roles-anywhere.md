@@ -74,7 +74,7 @@ Make the TPM key and CSR on the host:
 
 ```sh
 mkdir -p ~/.aws/rolesanywhere && cd ~/.aws/rolesanywhere
-openssl genpkey -provider tpm2 -algorithm EC -pkeyopt group:P-256 -out "$CLIENT.tss"
+openssl genpkey -provider tpm2 -propquery provider=tpm2 -algorithm EC -pkeyopt group:P-384 -out "$CLIENT.tss"
 head -1 "$CLIENT.tss"   # -----BEGIN TSS2 PRIVATE KEY-----
 openssl req -provider tpm2 -provider default -new -key "$CLIENT.tss" -subj "/CN=$CLIENT" -out "$CLIENT.csr"
 ```
@@ -86,7 +86,7 @@ Keep `$CLIENT.csr`, because renewal re-signs it.
 
 Attestation lets the CA check, before signing, that the CSR's key is a non-exportable key in this host's TPM, and mark the cert `OU=tpm-ek-pinned` so the role can require it.
 [TPM attestation](tpm-attestation.md) explains how it works and what it does and doesn't prove.
-It needs the ECC EK certificate at NV index `0x1c0000a` (Intel PTT and most discrete TPMs ship one).
+It needs the P-384 EK certificate at NV index `0x1c00016`; `tpm2_getcap handles-nv-index` lists the indexes a TPM has.
 
 Enroll once, over a secure channel such as SSH with a verified host key.
 The EK certificate copied here decides which TPM the CA trusts, so a swapped `ek.crt` and `ak.pub` would let someone else's key pass attestation.
@@ -144,6 +144,8 @@ enclave-ca sign \
 openssl verify -CAfile ca.crt -purpose sslclient "$CLIENT.crt"
 scp "$CLIENT.crt" "$CLIENT:.aws/rolesanywhere/"
 ```
+
+`openssl verify` needs OpenSSL 3.5 or later (`brew install openssl`), because macOS's own `openssl` can't read ML-DSA.
 
 `sign` asks for Touch ID once per leaf and writes atomically, so a failed run never leaves a truncated cert behind.
 With attestation, `sign` checks it before the Touch ID prompt and refuses if it fails; the leaf's subject is `OU=tpm-ek-pinned, CN=$CLIENT`.

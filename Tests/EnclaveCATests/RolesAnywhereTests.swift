@@ -43,16 +43,16 @@ func regionFromTrustAnchorArnRefusesUnsupported(_ arn: String) throws {
 }
 
 @Test func signedRequestShapeAndSignature() throws {
-    let caKey = softwareKey()
+    let caKey = try softwareKey()
     let root = try makeRoot(key: caKey, commonName: "Test Root", days: 3650, now: now)
-    let leafKey = P256.Signing.PrivateKey()
+    let leafKey = try MLDSA65.PrivateKey()
     let leaf = try signLeaf(
         csr: makeCSR(key: Certificate.PrivateKey(leafKey), commonName: "mac"),
         caCert: root, caKey: caKey, commonName: "mac", days: 365, now: now
     )
     let params = RolesAnywhere.SessionParams(trustAnchorArn: "ta", profileArn: "p", roleArn: "r")
     let req = try RolesAnywhere.signedRequest(params: params, certificate: leaf, region: "us-west-2", now: now) {
-        try leafKey.signature(for: $0).derRepresentation
+        try leafKey.signature(for: $0)
     }
 
     #expect(req.url.absoluteString == "https://rolesanywhere.us-west-2.amazonaws.com/sessions")
@@ -67,12 +67,12 @@ func regionFromTrustAnchorArnRefusesUnsupported(_ arn: String) throws {
     #expect(lines[8] == "content-type;host;x-amz-date;x-amz-x509")
 
     let sts = req.stringToSign.split(separator: "\n").map(String.init)
-    #expect(sts[0] == "AWS4-X509-ECDSA-SHA256")
+    #expect(sts[0] == "AWS4-X509-MLDSA")
     #expect(sts[1] == "20270115T080000Z")
     #expect(sts[2] == "20270115/us-west-2/rolesanywhere/aws4_request")
 
     let auth = try #require(req.headers["authorization"])
-    #expect(auth.hasPrefix("AWS4-X509-ECDSA-SHA256 Credential=\(decimalSerial(leaf.serialNumber))/20270115/us-west-2/rolesanywhere/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-x509, Signature="))
+    #expect(auth.hasPrefix("AWS4-X509-MLDSA Credential=\(decimalSerial(leaf.serialNumber))/20270115/us-west-2/rolesanywhere/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-x509, Signature="))
 
     // The signature verifies over the string to sign with the leaf's public key.
     let sigHex = String(auth.split(separator: "=").last!)
@@ -83,8 +83,7 @@ func regionFromTrustAnchorArnRefusesUnsupported(_ arn: String) throws {
         sig.append(UInt8(sigHex[i..<j], radix: 16)!)
         i = j
     }
-    let ecdsa = try P256.Signing.ECDSASignature(derRepresentation: sig)
-    #expect(leafKey.publicKey.isValidSignature(ecdsa, for: Data(req.stringToSign.utf8)))
+    #expect(leafKey.publicKey.isValidSignature(sig, for: Data(req.stringToSign.utf8)))
 }
 
 @Test func processCredentialsFormat() throws {

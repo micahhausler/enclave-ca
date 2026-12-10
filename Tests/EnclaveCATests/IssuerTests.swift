@@ -6,27 +6,75 @@ import X509
 
 @testable import EnclaveCA
 
-// These use software P-256 keys so they run without a Secure Enclave or Touch ID.
-// The signing code path is the same: both are Certificate.PrivateKey.
+// These use software ML-DSA-65 keys so they run without a Secure Enclave or Touch ID.
+// Both are Certificate.PrivateKey; scripts/e2e.sh covers the enclave's own signatures.
 
 let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-func softwareKey() -> Certificate.PrivateKey {
-    Certificate.PrivateKey(P256.Signing.PrivateKey())
+func softwareKey() throws -> Certificate.PrivateKey {
+    Certificate.PrivateKey(try MLDSA65.PrivateKey())
 }
 
-func makeCSR(cn: String, key: Certificate.PrivateKey = softwareKey()) throws -> CertificateSigningRequest {
+func p384Key() -> Certificate.PrivateKey {
+    Certificate.PrivateKey(P384.Signing.PrivateKey())
+}
+
+func makeCSR(cn: String, key: Certificate.PrivateKey = p384Key()) throws -> CertificateSigningRequest {
     try CertificateSigningRequest(
         version: .v1,
         subject: DistinguishedName { CommonName(cn) },
         privateKey: key,
-        attributes: CertificateSigningRequest.Attributes(),
-        signatureAlgorithm: .ecdsaWithSHA256
+        attributes: CertificateSigningRequest.Attributes()
     )
 }
 
+@Test func issuesForAllowedClientKeys() throws {
+    let caKey = try softwareKey()
+    let root = try makeRoot(key: caKey, commonName: "Test Root", days: 3650, now: now)
+    #expect(root.signatureAlgorithm == .mldsa65)
+    let allowed = [
+        try softwareKey(), Certificate.PrivateKey(try MLDSA87.PrivateKey()),
+        p384Key(), Certificate.PrivateKey(P521.Signing.PrivateKey()),
+    ]
+    for key in allowed {
+        let csr = try parseCSR(pem: makeCSR(cn: "host", key: key).serializeAsPEM().pemString)
+        let leaf = try signLeaf(csr: csr, caCert: root, caKey: caKey, commonName: "host", days: 365, now: now)
+        #expect(leaf.publicKey == key.publicKey)
+        #expect(leaf.signatureAlgorithm == .mldsa65)
+        #expect(root.publicKey.isValidSignature(leaf.signature, for: leaf))
+    }
+}
+
+@Test func refusesOtherClientKeys() throws {
+    let caKey = try softwareKey()
+    let root = try makeRoot(key: caKey, commonName: "Test Root", days: 3650, now: now)
+    for key in [Certificate.PrivateKey(P256.Signing.PrivateKey()), Certificate.PrivateKey(Curve25519.Signing.PrivateKey())] {
+        let error = try #require(throws: IssuerError.self) {
+            try signLeaf(csr: makeCSR(cn: "host", key: key), caCert: root, caKey: caKey, commonName: "host", days: 365, now: now)
+        }
+        guard case .clientKeyNotAllowed = error else { Issue.record("\(error)"); continue }
+    }
+}
+
+@Test func refusesOtherCAKeys() throws {
+    for key in [Certificate.PrivateKey(P256.Signing.PrivateKey()), p384Key()] {
+        #expect(throws: IssuerError.self) { try makeRoot(key: key, commonName: "Test Root", days: 3650, now: now) }
+        let name = try DistinguishedName { CommonName("Old Root") }
+        let root = try Certificate(
+            version: .v3, serialNumber: .init(), publicKey: key.publicKey, notValidBefore: now,
+            notValidAfter: now.addingTimeInterval(1e8), issuer: name, subject: name,
+            extensions: Certificate.Extensions { SubjectKeyIdentifier(hash: key.publicKey) }, issuerPrivateKey: key
+        )
+        #expect(throws: EnclaveKeyError.self) { try EnclaveKey.check(root) }
+        let error = try #require(throws: IssuerError.self) {
+            try signLeaf(csr: makeCSR(cn: "host"), caCert: root, caKey: key, commonName: "host", days: 1, now: now)
+        }
+        guard case .caNotMLDSA = error else { Issue.record("\(error)"); continue }
+    }
+}
+
 @Test func rootIsPathLenZeroCA() throws {
-    let key = softwareKey()
+    let key = try softwareKey()
     let root = try makeRoot(key: key, commonName: "Test Root", days: 3650, now: now)
 
     #expect(root.subject.description == "CN=Test Root")
@@ -46,9 +94,9 @@ func makeCSR(cn: String, key: Certificate.PrivateKey = softwareKey()) throws -> 
 }
 
 @Test func leafHasClientAuthProfile() throws {
-    let caKey = softwareKey()
+    let caKey = try softwareKey()
     let root = try makeRoot(key: caKey, commonName: "Test Root", days: 3650, now: now)
-    let leafKey = softwareKey()
+    let leafKey = try softwareKey()
     let csr = try makeCSR(cn: "some-host", key: leafKey)
 
     let leaf = try signLeaf(csr: csr, caCert: root, caKey: caKey, commonName: "some-host", days: 365, now: now)
@@ -75,7 +123,7 @@ func makeCSR(cn: String, key: Certificate.PrivateKey = softwareKey()) throws -> 
 }
 
 @Test func serialsAreUnique() throws {
-    let caKey = softwareKey()
+    let caKey = try softwareKey()
     let root = try makeRoot(key: caKey, commonName: "Test Root", days: 3650, now: now)
     let csr = try makeCSR(cn: "some-host")
     let a = try signLeaf(csr: csr, caCert: root, caKey: caKey, commonName: "some-host", days: 365, now: now)
@@ -84,7 +132,7 @@ func makeCSR(cn: String, key: Certificate.PrivateKey = softwareKey()) throws -> 
 }
 
 @Test func rejectsCSRForDifferentName() throws {
-    let caKey = softwareKey()
+    let caKey = try softwareKey()
     let root = try makeRoot(key: caKey, commonName: "Test Root", days: 3650, now: now)
     let csr = try makeCSR(cn: "other-host")
     #expect(throws: IssuerError.self) {
@@ -92,18 +140,17 @@ func makeCSR(cn: String, key: Certificate.PrivateKey = softwareKey()) throws -> 
     }
 }
 
-func makeCSR(subject: DistinguishedName, key: Certificate.PrivateKey = softwareKey()) throws -> CertificateSigningRequest {
+func makeCSR(subject: DistinguishedName, key: Certificate.PrivateKey = p384Key()) throws -> CertificateSigningRequest {
     try CertificateSigningRequest(
         version: .v1,
         subject: subject,
         privateKey: key,
-        attributes: CertificateSigningRequest.Attributes(),
-        signatureAlgorithm: .ecdsaWithSHA256
+        attributes: CertificateSigningRequest.Attributes()
     )
 }
 
 func expectSubjectRefused(_ subject: DistinguishedName, commonName: String) throws {
-    let caKey = softwareKey()
+    let caKey = try softwareKey()
     let root = try makeRoot(key: caKey, commonName: "Test Root", days: 3650, now: now)
     let csr = try makeCSR(subject: subject)
     #expect {
@@ -147,7 +194,7 @@ func expectSubjectRefused(_ subject: DistinguishedName, commonName: String) thro
 }
 
 @Test func acceptsPrintableStringCommonName() throws {
-    let caKey = softwareKey()
+    let caKey = try softwareKey()
     let root = try makeRoot(key: caKey, commonName: "Test Root", days: 3650, now: now)
     let subject = DistinguishedName([
         RelativeDistinguishedName(try .init(type: .RDNAttributeType.commonName, printableString: "some-host")),
@@ -172,7 +219,7 @@ func expectSubjectRefused(_ subject: DistinguishedName, commonName: String) thro
 }
 
 @Test func rejectsLeafOutlivingCA() throws {
-    let caKey = softwareKey()
+    let caKey = try softwareKey()
     let root = try makeRoot(key: caKey, commonName: "Test Root", days: 30, now: now)
     let csr = try makeCSR(cn: "some-host")
     #expect(throws: IssuerError.self) {
@@ -187,14 +234,14 @@ func expectSubjectRefused(_ subject: DistinguishedName, commonName: String) thro
 }
 
 @Test func rejectsTamperedCSR() throws {
-    let caKey = softwareKey()
+    let caKey = try softwareKey()
     let root = try makeRoot(key: caKey, commonName: "Test Root", days: 3650, now: now)
     // Signed by one key, claiming another: the self-signature cannot verify.
     let signed = try makeCSR(cn: "some-host")
     let forged = try CertificateSigningRequest(
         version: signed.version,
         subject: signed.subject,
-        publicKey: softwareKey().publicKey,
+        publicKey: p384Key().publicKey,
         attributes: signed.attributes,
         signatureAlgorithm: signed.signatureAlgorithm,
         signature: signed.signature
@@ -230,9 +277,9 @@ func pem(_ der: [UInt8]) -> String {
 }
 
 @Test func acceptsECDSANullParameters() throws {
-    let caKey = softwareKey()
+    let caKey = try softwareKey()
     let root = try makeRoot(key: caKey, commonName: "Test Root", days: 3650, now: now)
-    let leafKey = softwareKey()
+    let leafKey = p384Key()
     let der = try withNullParameters(makeCSR(cn: "some-host", key: leafKey))
 
     #expect(throws: (any Error).self) { try CertificateSigningRequest(derEncoded: der) }
@@ -242,11 +289,11 @@ func pem(_ der: [UInt8]) -> String {
 }
 
 @Test func nullParameterRewriteStillVerifiesSignature() throws {
-    let caKey = softwareKey()
+    let caKey = try softwareKey()
     let root = try makeRoot(key: caKey, commonName: "Test Root", days: 3650, now: now)
     let signed = try makeCSR(cn: "some-host")
     let forged = try CertificateSigningRequest(
-        version: signed.version, subject: signed.subject, publicKey: softwareKey().publicKey,
+        version: signed.version, subject: signed.subject, publicKey: p384Key().publicKey,
         attributes: signed.attributes, signatureAlgorithm: signed.signatureAlgorithm, signature: signed.signature
     )
     let csr = try parseCSR(pem: pem(withNullParameters(forged)))

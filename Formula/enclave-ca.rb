@@ -6,9 +6,9 @@ class EnclaveCa < Formula
   license "Apache-2.0"
   head "https://github.com/micahhausler/enclave-ca.git", branch: "main"
 
-  depends_on xcode: ["16.0", :build]
+  depends_on xcode: ["26.0", :build]
   depends_on arch: :arm64
-  depends_on macos: :ventura
+  depends_on macos: :tahoe
 
   def install
     system "swift", "build", "--disable-sandbox", "-c", "release"

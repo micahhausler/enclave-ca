@@ -8,13 +8,13 @@ A personal root CA whose key can't be copied, where every signature needs a pers
 
 ## How the key is held
 
-`init` creates a P-256 key with CryptoKit's [`SecureEnclave.P256.Signing.PrivateKey`](https://developer.apple.com/documentation/cryptokit/secureenclave).
+`init` creates an ML-DSA-65 key with CryptoKit's [`SecureEnclave.MLDSA65.PrivateKey`](https://developer.apple.com/documentation/cryptokit/secureenclave).
 Its access control is `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` with `[.privateKeyUsage, .userPresence]`.
 
 - The key is generated inside the enclave and never leaves it.
 - `ca.key` holds `dataRepresentation`, a blob wrapped by this device's enclave. No other device can use it.
 - No keychain item is created, so the binary needs no entitlements and no Developer ID signature; an ad-hoc signed build works.
-- Each `sign` loads the key with a fresh `LAContext`, so each signature prompts. One approval never covers a second signature (tested: two signatures in one process gave two prompts).
+- Each `sign` loads the key with a fresh `LAContext`, so each signature prompts. One approval never covers a second signature.
 - The Touch ID prompt text names the CN and validity being signed.
 
 ### `.userPresence` vs biometry
@@ -27,6 +27,23 @@ In exchange, someone holding the unlocked Mac and your login password can sign.
 `.biometryCurrentSet` additionally destroys the key whenever the set of enrolled fingers changes.
 
 The access control is fixed when the key is created.
+
+## Key algorithms
+
+| Key | Algorithm |
+| --- | --- |
+| Root, and Mac client keys | ML-DSA-65, in the Secure Enclave |
+| Other client keys | ML-DSA-65 or ML-DSA-87 (recommended), P-384, or P-521 |
+| TPM endorsement, attestation, and attested client keys | P-384 |
+
+ML-DSA is the post-quantum signature algorithm in FIPS 204.
+P-384 and P-521 are for hardware without ML-DSA, and are discouraged elsewhere because they aren't post-quantum.
+
+A leaf can use a different algorithm from the root.
+The root's algorithm decides how hard it is to forge any certificate, and a leaf's decides how hard it is to impersonate that one client.
+
+CryptoKit's enclave ML-DSA returns an empty signature and no error when its input isn't `Data` (seen on macOS 27.2).
+`enclave-ca` always passes `Data`, and verifies each signature before using it.
 
 ## Mac client keys
 
@@ -80,13 +97,13 @@ It builds the [CreateSession](https://docs.aws.amazon.com/rolesanywhere/latest/u
 - signed headers `content-type;host;x-amz-date;x-amz-x509`
 - scope `<date>/<region>/rolesanywhere/aws4_request`, with the region from the trust anchor ARN
 - the leaf's serial in decimal as the credential
-- a hex DER ECDSA-SHA256 signature over the string to sign
+- algorithm `AWS4-X509-MLDSA`, with a hex ML-DSA signature over the string to sign
 
 It accepts trust anchor ARNs in the `aws` and `aws-us-gov` partitions, with a region of lowercase letters, digits, and hyphens.
 It refuses to run if the certificate's public key doesn't match the key blob.
 
-A test on 2026-11-14 against the live us-west-2 endpoint used a throwaway trust anchor, role, and Roles Anywhere profile.
-Credentials came back, the AWS CLI used them through `credential_process` in an empty environment, and a role not on the Roles Anywhere profile got HTTP 403 and exit status 1.
+This works against the live AWS endpoint with ML-DSA-65 root and client keys, and the AWS CLI can use the credentials through `credential_process`.
+A role that isn't on the Roles Anywhere profile gets HTTP 403 and exit status 1.
 
 ## TPM attestation
 
@@ -107,8 +124,8 @@ Checked on 2026-11-14:
 | 1Password | No X.509 signing (its agent only produces SSH signatures, and it has no PKCS#11). Using it means exporting the key into `openssl` on every signature. |
 | `step` + `step-kms-plugin` (`mackms:`) | `mackms` keeps enclave keys in the data-protection keychain, which needs a `keychain-access-groups` entitlement. The released binaries are ad-hoc signed and fail with `-34018` (`errSecMissingEntitlement`); the README says enclave support is for "signed binaries" only. Its options are no user check at all (`se=true`) or `BiometryCurrentSet` (`bio=true`). The plugin release ships only a checksum file, with no signature or attestation. |
 
-What you have to trust here: Apple's CryptoKit and Security frameworks, Apple's `swift-certificates`/`swift-asn1`/`swift-crypto`, and about 1,400 lines in `Sources/`.
-Independent checks: `openssl verify` on every issued cert, and AWS itself on first use.
+What you have to trust here: Apple's CryptoKit and Security frameworks, Apple's `swift-certificates`/`swift-asn1`/`swift-crypto`, and about 1,500 lines in `Sources/`.
+Independent checks: `openssl verify` (OpenSSL 3.5 or later) on every issued cert, and AWS itself on first use.
 
 ## Failure modes
 

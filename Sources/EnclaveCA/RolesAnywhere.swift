@@ -3,15 +3,15 @@ import Foundation
 import SwiftASN1
 import X509
 
-/// IAM Roles Anywhere CreateSession, signed with SigV4-X509 (AWS4-X509-ECDSA-SHA256).
+/// IAM Roles Anywhere CreateSession, signed with SigV4-X509 (AWS4-X509-MLDSA).
 ///
 /// Mirrors aws/rolesanywhere-credential-helper (aws_signing_helper/signer.go):
 /// - signed headers: content-type, host, x-amz-date, x-amz-x509 (base64 DER of the leaf)
 /// - scope: <yyyymmdd>/<region>/rolesanywhere/aws4_request
 /// - credential: the leaf's serial number in decimal
-/// - signature: hex of the DER ECDSA-SHA256 signature over the string to sign
+/// - signature: hex of the ML-DSA signature over the string to sign
 public enum RolesAnywhere {
-    public static let algorithm = "AWS4-X509-ECDSA-SHA256"
+    public static let algorithm = "AWS4-X509-MLDSA"
     public static let service = "rolesanywhere"
 
     public struct SessionParams: Sendable {
@@ -74,7 +74,7 @@ public enum RolesAnywhere {
         public var stringToSign: String
     }
 
-    /// Builds the signed CreateSession request. `sign` receives the string to sign and returns a DER ECDSA-SHA256 signature.
+    /// Builds the signed CreateSession request. `sign` receives the string to sign and returns an ML-DSA signature.
     public static func signedRequest(
         params: SessionParams,
         certificate: Certificate,

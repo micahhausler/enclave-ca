@@ -11,7 +11,7 @@ For anything larger than a bug fix, open an issue first so the design is agreed 
 
 ## Build and test
 
-Building needs macOS 13 or later and Xcode or the Swift toolchain.
+Building needs macOS 26 or later and Xcode 26 or a Swift 6.2 toolchain.
 The unit tests use software keys, so they need no Secure Enclave and run in CI on GitHub's macOS runners.
 
 ```sh
@@ -30,7 +30,7 @@ AWS_PROFILE=admin scripts/e2e.sh                  # openssl as the CA, no prompt
 E2E_CA=enclave AWS_PROFILE=admin scripts/e2e.sh   # enclave-ca as the CA, two Touch ID prompts
 ```
 
-It needs the AWS CLI, OpenSSL 3, `jq`, and credentials that can manage IAM roles and Roles Anywhere.
+It needs the AWS CLI, OpenSSL 3.5 or later, `jq`, and credentials that can manage IAM roles and Roles Anywhere.
 Run it before a change to signing, `credential-process`, or the CreateSession request merges.
 
 ## Layout

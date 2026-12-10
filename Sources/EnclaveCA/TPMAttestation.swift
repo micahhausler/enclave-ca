@@ -36,8 +36,8 @@ func checkAttestationKey(_ ak: TPMECCPublic) throws {
     guard ak.attributes.isSuperset(of: requiredAKAttributes), !ak.attributes.contains(.decrypt) else {
         throw TPMError.rejected("attestation key attributes are \(ak.attributes), need \(requiredAKAttributes) and not decrypt")
     }
-    guard let scheme = ak.scheme, scheme == (TPMAlg.ecdsa, TPMAlg.sha256) else {
-        throw TPMError.rejected("attestation key scheme is not ECDSA with SHA-256")
+    guard let scheme = ak.scheme, scheme == (TPMAlg.ecdsa, TPMAlg.sha384) else {
+        throw TPMError.rejected("attestation key scheme is not ECDSA with SHA-384")
     }
 }
 
@@ -47,7 +47,7 @@ func checkAttestationKey(_ ak: TPMECCPublic) throws {
 /// explicitly, which DER forbids for DEFAULT values, and swift-certificates rejects them. Nothing
 /// here relies on the certificate's signature or extensions, so this walks the generic DER tree to
 /// tbsCertificate.subjectPublicKeyInfo and parses only that.
-func ekPublicKey(certificateDER: [UInt8]) throws -> P256.KeyAgreement.PublicKey {
+func ekPublicKey(certificateDER: [UInt8]) throws -> P384.KeyAgreement.PublicKey {
     func children(_ node: ASN1Node, _ what: String) throws -> [ASN1Node] {
         guard node.identifier == .sequence, case let .constructed(c) = node.content else {
             throw TPMError.malformed("EK certificate \(what) is not a SEQUENCE")
@@ -61,8 +61,8 @@ func ekPublicKey(certificateDER: [UInt8]) throws -> P256.KeyAgreement.PublicKey 
     if tbs.first?.identifier == ASN1Identifier(tagWithNumber: 0, tagClass: .contextSpecific) { tbs.removeFirst() }
     guard tbs.count >= 6 else { throw TPMError.malformed("EK tbsCertificate is too short") }
     let spki = tbs[5]
-    guard let key = try? P256.KeyAgreement.PublicKey(derRepresentation: Array(spki.encodedBytes)) else {
-        throw TPMError.unsupported("EK certificate key is not P-256; use the ECC EK certificate (NV index 0x1c0000a)")
+    guard let key = try? P384.KeyAgreement.PublicKey(derRepresentation: Array(spki.encodedBytes)) else {
+        throw TPMError.unsupported("EK certificate key is not P-384; use the P-384 EK certificate (NV index 0x1c00016)")
     }
     return key
 }
@@ -152,7 +152,7 @@ public func verifyTPMAttestation(
     let ak = try TPMECCPublic(tpm2bPublic: Array(enrollment.attestationKey))
     try checkAttestationKey(ak)
 
-    let signature = try P256.Signing.ECDSASignature(derRepresentation: bundle.signature)
+    let signature = try P384.Signing.ECDSASignature(derRepresentation: bundle.signature)
     guard ak.publicKey.isValidSignature(signature, for: bundle.attest) else {
         throw TPMError.rejected("attestation signature does not verify with the enrolled AK")
     }

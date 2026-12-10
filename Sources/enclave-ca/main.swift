@@ -6,13 +6,15 @@ import X509
 let usage = """
 usage:
   enclave-ca init --key FILE --cert FILE --cn NAME [--days N]
-      Create a Secure Enclave key and a self-signed root CA (default 3650 days).
+      Create an ML-DSA-65 Secure Enclave key and a self-signed root CA
+      (default 3650 days).
       Refuses to overwrite either file. One Touch ID prompt.
 
   enclave-ca sign --key FILE --ca-cert FILE --csr FILE --cn NAME --out FILE [--days N]
       [--tpm-enrollment FILE --tpm-attestation FILE]
       Sign a client-auth leaf for CN=NAME (default 365 days). The CSR's subject
-      must be exactly CN=NAME. One Touch ID prompt. With --tpm-enrollment and
+      must be exactly CN=NAME, and its key ML-DSA-65 or ML-DSA-87
+      (recommended), P-384, or P-521. One Touch ID prompt. With --tpm-enrollment and
       --tpm-attestation, first check that the CSR's key is a non-exportable key
       in the enrolled TPM, and add OU=\(tpmAttestedOU) to the leaf's subject.
 
@@ -25,8 +27,8 @@ usage:
       Finish TPM enrollment with the secret tpm2_activatecredential recovered.
 
   enclave-ca client-key --key FILE --csr FILE --cn NAME [--access MODE]
-      Create a Secure Enclave client key and a CSR for CN=NAME. Refuses to
-      overwrite. MODE is what every use of the key needs:
+      Create an ML-DSA-65 Secure Enclave client key and a CSR for CN=NAME.
+      Refuses to overwrite. MODE is what every use of the key needs:
         none           nothing; unattended, like a password-less TPM key (default)
         user-presence  Touch ID, or the login password
         passcode       the login password
@@ -151,6 +153,17 @@ func writeAtomic(_ path: String, _ data: Data, mode: mode_t) throws {
     }
 }
 
+/// Reads the certificate for a Secure Enclave key.
+func readKeyCertificate(_ path: String) throws -> Certificate {
+    let cert = try Certificate(pemEncoded: readText(path))
+    do {
+        try EnclaveKey.check(cert)
+    } catch {
+        throw Failure("\(path): \(error)")
+    }
+    return cert
+}
+
 func runSign(_ flags: inout [String: String]) throws {
     let keyPath = try take(&flags, "key")
     let caCertPath = try take(&flags, "ca-cert")
@@ -165,7 +178,7 @@ func runSign(_ flags: inout [String: String]) throws {
         throw UsageError(description: "--tpm-enrollment and --tpm-attestation go together")
     }
 
-    let caCert = try Certificate(pemEncoded: readText(caCertPath))
+    let caCert = try readKeyCertificate(caCertPath)
     let csr = try parseCSR(pem: readText(csrPath))
 
     // Check the attestation before asking for Touch ID, so a bad one never prompts.
@@ -262,7 +275,7 @@ func runCredentialProcess(_ flags: inout [String: String]) async throws {
     let useCache = takeSwitch(&flags, "cache")
     try rejectUnknown(flags)
 
-    let cert = try Certificate(pemEncoded: readText(certPath))
+    let cert = try readKeyCertificate(certPath)
     let blob = try readData(keyPath)
     let params = RolesAnywhere.SessionParams(
         trustAnchorArn: ta, profileArn: profile, roleArn: role,
@@ -283,14 +296,14 @@ func runCredentialProcess(_ flags: inout [String: String]) async throws {
     }
 
     let key = try loadKey(keyPath) { try EnclaveKey.load(blob, reason: "get AWS credentials for \(role)") }
-    guard cert.publicKey == Certificate.PublicKey(key.publicKey) else {
+    guard cert.publicKey == key.publicKey else {
         throw Failure("\(certPath) is not for the key in \(keyPath)")
     }
     let req = try RolesAnywhere.signedRequest(
         params: params,
         certificate: cert,
         region: RolesAnywhere.region(fromTrustAnchorArn: ta)
-    ) { try key.signature(for: $0).derRepresentation }
+    ) { try key.signature(for: $0) }
     let out = try RolesAnywhere.processCredentials(fromResponse: await RolesAnywhere.createSession(req))
     if let account {
         do {

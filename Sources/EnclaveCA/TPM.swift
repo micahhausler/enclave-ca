@@ -2,7 +2,7 @@ import Crypto
 import Foundation
 
 // Just enough TPM 2.0 wire format (TPM 2.0 Library Part 2) to check a TPM2_Certify attestation
-// and build a TPM2_MakeCredential challenge. Only P-256 ECC keys with SHA-256 names are accepted.
+// and build a TPM2_MakeCredential challenge. Only P-384 ECC keys with SHA-256 or SHA-384 names are accepted.
 
 public enum TPMError: Error, CustomStringConvertible {
     case malformed(String)
@@ -58,10 +58,11 @@ func sized(_ b: [UInt8]) -> [UInt8] { be16(b.count) + b }
 enum TPMAlg {
     static let null: UInt16 = 0x0010
     static let sha256: UInt16 = 0x000B
+    static let sha384: UInt16 = 0x000C
     static let ecc: UInt16 = 0x0023
     static let ecdsa: UInt16 = 0x0018
     static let ecdaa: UInt16 = 0x001A
-    static let eccNistP256: UInt16 = 0x0003
+    static let eccNistP384: UInt16 = 0x0004
 }
 
 /// TPMA_OBJECT (Part 2 §8.3).
@@ -87,14 +88,15 @@ public struct TPMObjectAttributes: OptionSet, Sendable, CustomStringConvertible 
     }
 }
 
-/// A TPMT_PUBLIC for a P-256 ECC key with a SHA-256 name algorithm.
+/// A TPMT_PUBLIC for a P-384 ECC key with a SHA-256 or SHA-384 name algorithm.
 public struct TPMECCPublic: Sendable {
     /// The marshaled TPMT_PUBLIC, exactly as received. The TPM name is computed over these bytes.
     public let encoded: [UInt8]
+    let nameAlg: UInt16
     public let attributes: TPMObjectAttributes
     /// The signing scheme as (scheme, hash), or nil for TPM_ALG_NULL.
     let scheme: (UInt16, UInt16)?
-    public let publicKey: P256.Signing.PublicKey
+    public let publicKey: P384.Signing.PublicKey
 
     /// Parses a TPM2B_PUBLIC (what `tpm2_readpublic -o` and `tpm2_createak -u` write).
     public init(tpm2bPublic bytes: [UInt8]) throws {
@@ -107,7 +109,10 @@ public struct TPMECCPublic: Sendable {
     public init(tpmtPublic bytes: [UInt8]) throws {
         var r = TPMReader(bytes)
         guard try r.u16("type") == TPMAlg.ecc else { throw TPMError.unsupported("key type is not ECC") }
-        guard try r.u16("nameAlg") == TPMAlg.sha256 else { throw TPMError.unsupported("name algorithm is not SHA-256") }
+        nameAlg = try r.u16("nameAlg")
+        guard nameAlg == TPMAlg.sha256 || nameAlg == TPMAlg.sha384 else {
+            throw TPMError.unsupported("name algorithm is not SHA-256 or SHA-384")
+        }
         attributes = TPMObjectAttributes(rawValue: try r.u32("objectAttributes"))
         _ = try r.sized("authPolicy")
         // TPMS_ECC_PARMS
@@ -117,7 +122,7 @@ public struct TPMECCPublic: Sendable {
         let schemeAlg = try r.u16("scheme")
         if schemeAlg == TPMAlg.ecdaa { throw TPMError.unsupported("ECDAA scheme") }
         scheme = schemeAlg == TPMAlg.null ? nil : (schemeAlg, try r.u16("scheme hash"))
-        guard try r.u16("curveID") == TPMAlg.eccNistP256 else { throw TPMError.unsupported("curve is not NIST P-256") }
+        guard try r.u16("curveID") == TPMAlg.eccNistP384 else { throw TPMError.unsupported("curve is not NIST P-384") }
         if try r.u16("kdf") != TPMAlg.null {
             _ = try r.u16("kdf hash")
         }
@@ -125,14 +130,16 @@ public struct TPMECCPublic: Sendable {
         let x = try r.sized("unique.x")
         let y = try r.sized("unique.y")
         try r.expectEnd("TPMT_PUBLIC")
-        guard x.count <= 32, y.count <= 32 else { throw TPMError.malformed("ECC point coordinate longer than 32 bytes") }
-        let pad = { (c: [UInt8]) in [UInt8](repeating: 0, count: 32 - c.count) + c }
-        publicKey = try P256.Signing.PublicKey(x963Representation: [0x04] + pad(x) + pad(y))
+        guard x.count <= 48, y.count <= 48 else { throw TPMError.malformed("ECC point coordinate longer than 48 bytes") }
+        let pad = { (c: [UInt8]) in [UInt8](repeating: 0, count: 48 - c.count) + c }
+        publicKey = try P384.Signing.PublicKey(x963Representation: [0x04] + pad(x) + pad(y))
         encoded = bytes
     }
 
-    /// The TPM name: nameAlg followed by the SHA-256 of the TPMT_PUBLIC.
-    public var name: [UInt8] { be16(Int(TPMAlg.sha256)) + Array(SHA256.hash(data: encoded)) }
+    /// The TPM name: nameAlg followed by that hash of the TPMT_PUBLIC.
+    public var name: [UInt8] {
+        be16(Int(nameAlg)) + (nameAlg == TPMAlg.sha256 ? Array(SHA256.hash(data: encoded)) : Array(SHA384.hash(data: encoded)))
+    }
 }
 
 /// A TPMS_ATTEST of type TPM_ST_ATTEST_CERTIFY (what `tpm2_certify -o` writes).
