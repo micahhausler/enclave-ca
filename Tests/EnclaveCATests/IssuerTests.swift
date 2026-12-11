@@ -53,23 +53,24 @@ func makeCSR(cn: String, key: Certificate.PrivateKey = p384Key()) throws -> Cert
             try signLeaf(csr: makeCSR(cn: "host", key: key), caCert: root, caKey: caKey, commonName: "host", days: 365, now: now)
         }
         guard case .clientKeyNotAllowed = error else { Issue.record("\(error)"); continue }
+        #expect(error.description.hasSuffix(clientKeyTypes))
     }
 }
 
 @Test func refusesOtherCAKeys() throws {
-    for key in [Certificate.PrivateKey(P256.Signing.PrivateKey()), p384Key()] {
-        #expect(throws: IssuerError.self) { try makeRoot(key: key, commonName: "Test Root", days: 3650, now: now) }
+    for key in [Certificate.PrivateKey(P256.Signing.PrivateKey()), p384Key(), Certificate.PrivateKey(try MLDSA87.PrivateKey())] {
+        #expect(throws: EnclaveKeyError.self) { try makeRoot(key: key, commonName: "Test Root", days: 3650, now: now) }
         let name = try DistinguishedName { CommonName("Old Root") }
         let root = try Certificate(
             version: .v3, serialNumber: .init(), publicKey: key.publicKey, notValidBefore: now,
             notValidAfter: now.addingTimeInterval(1e8), issuer: name, subject: name,
             extensions: Certificate.Extensions { SubjectKeyIdentifier(hash: key.publicKey) }, issuerPrivateKey: key
         )
-        #expect(throws: EnclaveKeyError.self) { try EnclaveKey.check(root) }
-        let error = try #require(throws: IssuerError.self) {
+        #expect(throws: EnclaveKeyError.self) { try EnclaveKey.check(root.publicKey) }
+        let error = try #require(throws: EnclaveKeyError.self) {
             try signLeaf(csr: makeCSR(cn: "host"), caCert: root, caKey: key, commonName: "host", days: 1, now: now)
         }
-        guard case .caNotMLDSA = error else { Issue.record("\(error)"); continue }
+        guard case .notMLDSA65 = error else { Issue.record("\(error)"); continue }
     }
 }
 
