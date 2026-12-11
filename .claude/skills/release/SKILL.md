@@ -18,9 +18,9 @@ Releases are cut from a Mac and published as me, never from CI.
 
 2. **Bump `Sources/EnclaveCA/Version.swift`.**
    Skip this when `main` already says the version.
-   Otherwise, in a worktree `.worktree/release-vX.Y.Z` off `origin/main`, set `enclaveCAVersion` to the version, run `swift build` and `swift test`, and commit `enclave-ca: version X.Y.Z`.
-   Show me the commit message and PR text, push after my yes, and open the PR with `gh-bot pr create --reviewer micahhausler`.
-   Wait for me to say it is merged.
+   Otherwise, on `main` in the main checkout, matching `origin/main` with a clean tree, set `enclaveCAVersion` to the version, run `swift build` and `swift test`, and commit `enclave-ca: version X.Y.Z`.
+   Version bumps go straight to `main`, not through a PR.
+   Show me the commit's `git show --stat`, push `main` after my yes, and wait for the `test` run on that commit to pass.
 
 3. **Dry run.**
    In the main checkout, `git checkout main` and `git pull --ff-only`, then run `scripts/release.sh --dry-run X.Y.Z`.
@@ -44,4 +44,4 @@ Releases are cut from a Mac and published as me, never from CI.
    ```
 
    On a Mac without the tap, `brew tap micahhausler/enclave-ca https://github.com/micahhausler/enclave-ca`, `brew trust micahhausler/enclave-ca`, and `brew install enclave-ca` replace `brew upgrade`.
-   Then remove the worktrees and local branches this release made.
+   Then remove the local branches this release made.
