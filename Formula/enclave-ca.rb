@@ -1,8 +1,8 @@
 class EnclaveCa < Formula
   desc "Offline IAM Roles Anywhere CA with its root key in the Secure Enclave"
   homepage "https://github.com/micahhausler/enclave-ca"
-  url "https://github.com/micahhausler/enclave-ca/releases/download/v0.1.1/enclave-ca-0.1.1.tar.gz"
-  sha256 "2080be05d9f6a09ef3848111f10a2bcd8fc58f7d73b56d31cfe911cf33f9ff44"
+  url "https://github.com/micahhausler/enclave-ca/releases/download/v0.2.0/enclave-ca-0.2.0.tar.gz"
+  sha256 "aa0e54759fe7613e7da0e179849ea33635686be2ec67174efea6ea5e3fd1f023"
   license "Apache-2.0"
   head "https://github.com/micahhausler/enclave-ca.git", branch: "main"
 
