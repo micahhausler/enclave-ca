@@ -7,7 +7,6 @@ public enum IssuerError: Error, CustomStringConvertible {
     case csrSignatureInvalid
     case csrSubjectMismatch(expected: String, got: String)
     case clientKeyNotAllowed(String)
-    case caNotMLDSA
     case caKeyMismatch
     case caMissingSubjectKeyIdentifier
     case leafOutlivesCA(leafNotAfter: Date, caNotAfter: Date)
@@ -20,9 +19,7 @@ public enum IssuerError: Error, CustomStringConvertible {
         case let .csrSubjectMismatch(expected, got):
             return "CSR subject is \"\(got)\", expected \"\(expected)\"; refusing to sign a CSR for a different name"
         case let .clientKeyNotAllowed(key):
-            return "client key is \(key); it must be ML-DSA-65, ML-DSA-87, P-384, or P-521"
-        case .caNotMLDSA:
-            return "CA certificate's key is not ML-DSA-65; make a new root with enclave-ca init"
+            return "client key is \(key); it must be \(clientKeyTypes)"
         case .caKeyMismatch:
             return "CA key does not match the CA certificate's public key"
         case .caMissingSubjectKeyIdentifier:
@@ -43,15 +40,13 @@ func validity(now: Date, days: Int) throws -> (Date, Date) {
     return (now.addingTimeInterval(-clockSkew), now.addingTimeInterval(TimeInterval(days) * 86400))
 }
 
-/// Client keys a leaf may be issued for: ML-DSA is recommended; P-384 and P-521 are for hardware without it.
+/// Client keys a leaf may be issued for. P-384 and P-521 are for hardware without ML-DSA.
+public let clientKeyTypes = "ML-DSA-65 or ML-DSA-87 (recommended), P-384, or P-521"
+
 func checkClientKey(_ key: Certificate.PublicKey) throws {
     if MLDSA65.PublicKey(key) != nil || MLDSA87.PublicKey(key) != nil { return }
     if P384.Signing.PublicKey(key) != nil || P521.Signing.PublicKey(key) != nil { return }
     throw IssuerError.clientKeyNotAllowed(key.description)
-}
-
-func checkCAKey(_ key: Certificate.PublicKey) throws {
-    guard MLDSA65.PublicKey(key) != nil else { throw IssuerError.caNotMLDSA }
 }
 
 /// Builds a self-signed ML-DSA-65 root: CA:TRUE with pathlen 0 (it can sign leaves, not intermediates),
@@ -63,7 +58,7 @@ public func makeRoot(
     now: Date = Date()
 ) throws -> Certificate {
     let (notBefore, notAfter) = try validity(now: now, days: days)
-    try checkCAKey(key.publicKey)
+    try EnclaveKey.check(key.publicKey)
     let name = try DistinguishedName { CommonName(commonName) }
     let extensions = try Certificate.Extensions {
         Critical(BasicConstraints.isCertificateAuthority(maxPathLength: 0))
@@ -78,7 +73,6 @@ public func makeRoot(
         notValidAfter: notAfter,
         issuer: name,
         subject: name,
-        signatureAlgorithm: .mldsa65,
         extensions: extensions,
         issuerPrivateKey: key
     )
@@ -109,7 +103,7 @@ public func signLeaf(
         throw IssuerError.csrSubjectMismatch(expected: expected, got: csr.subject.description)
     }
     try checkClientKey(csr.publicKey)
-    try checkCAKey(caCert.publicKey)
+    try EnclaveKey.check(caCert.publicKey)
     guard caCert.publicKey == caKey.publicKey else { throw IssuerError.caKeyMismatch }
     guard let caSKI = try caCert.extensions.subjectKeyIdentifier else {
         throw IssuerError.caMissingSubjectKeyIdentifier
@@ -139,7 +133,6 @@ public func signLeaf(
         notValidAfter: notAfter,
         issuer: caCert.subject,
         subject: subject,
-        signatureAlgorithm: .mldsa65,
         extensions: extensions,
         issuerPrivateKey: caKey
     )

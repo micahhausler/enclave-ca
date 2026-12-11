@@ -13,10 +13,11 @@ usage:
   enclave-ca sign --key FILE --ca-cert FILE --csr FILE --cn NAME --out FILE [--days N]
       [--tpm-enrollment FILE --tpm-attestation FILE]
       Sign a client-auth leaf for CN=NAME (default 365 days). The CSR's subject
-      must be exactly CN=NAME, and its key ML-DSA-65 or ML-DSA-87
-      (recommended), P-384, or P-521. One Touch ID prompt. With --tpm-enrollment and
-      --tpm-attestation, first check that the CSR's key is a non-exportable key
-      in the enrolled TPM, and add OU=\(tpmAttestedOU) to the leaf's subject.
+      must be exactly CN=NAME.
+      Client keys: \(clientKeyTypes).
+      One Touch ID prompt. With --tpm-enrollment and --tpm-attestation, first
+      check that the CSR's key is a non-exportable key in the enrolled TPM, and
+      add OU=\(tpmAttestedOU) to the leaf's subject.
 
   enclave-ca tpm-challenge --cn NAME --ek-cert FILE --ak-public FILE
       --enrollment FILE --out FILE
@@ -157,7 +158,7 @@ func writeAtomic(_ path: String, _ data: Data, mode: mode_t) throws {
 func readKeyCertificate(_ path: String) throws -> Certificate {
     let cert = try Certificate(pemEncoded: readText(path))
     do {
-        try EnclaveKey.check(cert)
+        try EnclaveKey.check(cert.publicKey)
     } catch {
         throw Failure("\(path): \(error)")
     }
