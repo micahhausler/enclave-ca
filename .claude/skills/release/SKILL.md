@@ -31,6 +31,7 @@ Releases are cut from a Mac and published as me, never from CI.
    After my yes, run `scripts/release.sh X.Y.Z`.
    It pushes the tag as me, creates the release, checks the uploaded source tarball's sha256, and opens the formula PR through gh-bot, which asks 1Password for approval.
    Report the release URL and the formula PR URL.
+   Ask me to approve the formula PR; it merges itself once `unit` passes.
    If it fails after pushing the tag, stop and report what exists (tag, release, assets, formula branch); don't delete a pushed tag or release without my say-so.
 
 5. **Verify the formula.**

@@ -97,6 +97,7 @@ open_formula_pr() {
   git -C "$wt" push -q -u origin "$branch"
   (cd "$wt" && gh-bot pr create --reviewer micahhausler --base main --head "$branch" --title "$title" \
     --body "\`Formula/enclave-ca.rb\` builds $tag from the release's source tarball.")
+  (cd "$wt" && gh pr merge "$branch" --auto --squash)
   git worktree remove "$wt"
 }
 
