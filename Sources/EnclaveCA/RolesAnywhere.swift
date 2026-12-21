@@ -32,6 +32,8 @@ public enum RolesAnywhere {
 
     public enum Failure: Error, CustomStringConvertible {
         case badTrustAnchorArn(String)
+        case certificateNotYetValid(Date)
+        case certificateExpired(Date)
         case http(status: Int, body: String)
         case noCredentials
 
@@ -39,6 +41,10 @@ public enum RolesAnywhere {
             switch self {
             case let .badTrustAnchorArn(arn):
                 return "can't read an aws or aws-us-gov region from trust anchor ARN \"\(arn)\""
+            case let .certificateNotYetValid(date):
+                return "certificate is not valid until \(date)"
+            case let .certificateExpired(date):
+                return "certificate expired \(date); sign its CSR again to renew it"
             case let .http(status, body):
                 return "CreateSession returned HTTP \(status): \(body)"
             case .noCredentials:
@@ -74,7 +80,12 @@ public enum RolesAnywhere {
         public var stringToSign: String
     }
 
-    /// Builds the signed CreateSession request. `sign` receives the string to sign and returns an ML-DSA signature.
+    public static func checkValidity(_ certificate: Certificate, now: Date = Date()) throws {
+        guard now >= certificate.notValidBefore else { throw Failure.certificateNotYetValid(certificate.notValidBefore) }
+        guard now <= certificate.notValidAfter else { throw Failure.certificateExpired(certificate.notValidAfter) }
+    }
+
+    /// Builds the signed CreateSession request, for a certificate that is valid at `now`. `sign` receives the string to sign and returns an ML-DSA signature.
     public static func signedRequest(
         params: SessionParams,
         certificate: Certificate,
@@ -82,6 +93,7 @@ public enum RolesAnywhere {
         now: Date = Date(),
         sign: (Data) throws -> Data
     ) throws -> SignedRequest {
+        try checkValidity(certificate, now: now)
         let host = "rolesanywhere.\(region).amazonaws.com"
         guard let url = URL(string: "https://\(host)/sessions") else {
             throw Failure.badTrustAnchorArn(params.trustAnchorArn)

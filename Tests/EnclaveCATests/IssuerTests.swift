@@ -219,6 +219,32 @@ func expectSubjectRefused(_ subject: DistinguishedName, commonName: String) thro
     }
 }
 
+@Test func rejectsNonCACertificateAsIssuer() throws {
+    let caKey = try softwareKey(), clientKey = try softwareKey()
+    let root = try makeRoot(key: caKey, commonName: "Test Root", days: 3650, now: now)
+    let leaf = try signLeaf(
+        csr: makeCSR(cn: "client", key: clientKey), caCert: root, caKey: caKey, commonName: "client", days: 365, now: now
+    )
+    let error = try #require(throws: IssuerError.self) {
+        try signLeaf(csr: makeCSR(cn: "some-host"), caCert: leaf, caKey: clientKey, commonName: "some-host", days: 1, now: now)
+    }
+    guard case .notCACertificate = error else { Issue.record("got \(error)"); return }
+}
+
+@Test func rejectsIssuerWithoutBasicConstraints() throws {
+    let caKey = try softwareKey()
+    let name = try DistinguishedName { CommonName("Test Root") }
+    let cert = try Certificate(
+        version: .v3, serialNumber: Certificate.SerialNumber(), publicKey: caKey.publicKey,
+        notValidBefore: now, notValidAfter: now.addingTimeInterval(30 * 86400), issuer: name, subject: name,
+        extensions: Certificate.Extensions { SubjectKeyIdentifier(hash: caKey.publicKey) }, issuerPrivateKey: caKey
+    )
+    let error = try #require(throws: IssuerError.self) {
+        try signLeaf(csr: makeCSR(cn: "some-host"), caCert: cert, caKey: caKey, commonName: "some-host", days: 1, now: now)
+    }
+    guard case .notCACertificate = error else { Issue.record("got \(error)"); return }
+}
+
 @Test func rejectsLeafOutlivingCA() throws {
     let caKey = try softwareKey()
     let root = try makeRoot(key: caKey, commonName: "Test Root", days: 30, now: now)

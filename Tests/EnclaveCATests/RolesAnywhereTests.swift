@@ -86,6 +86,27 @@ func regionFromTrustAnchorArnRefusesUnsupported(_ arn: String) throws {
     #expect(leafKey.publicKey.isValidSignature(sig, for: Data(req.stringToSign.utf8)))
 }
 
+@Test func refusesCertificateOutsideItsValidityBeforeSigning() throws {
+    let cert = try makeRoot(key: softwareKey(), commonName: "mac", days: 1, now: now)
+    let params = RolesAnywhere.SessionParams(trustAnchorArn: "ta", profileArn: "p", roleArn: "r")
+    func failure(at date: Date) throws -> RolesAnywhere.Failure {
+        try #require(throws: RolesAnywhere.Failure.self) {
+            try RolesAnywhere.signedRequest(params: params, certificate: cert, region: "us-west-2", now: date) { _ in
+                Issue.record("asked for a signature")
+                return Data()
+            }
+        }
+    }
+    try RolesAnywhere.checkValidity(cert, now: cert.notValidBefore)
+    try RolesAnywhere.checkValidity(cert, now: cert.notValidAfter)
+    guard case .certificateExpired(cert.notValidAfter) = try failure(at: cert.notValidAfter.addingTimeInterval(1)) else {
+        Issue.record("not reported as expired"); return
+    }
+    guard case .certificateNotYetValid(cert.notValidBefore) = try failure(at: cert.notValidBefore.addingTimeInterval(-1)) else {
+        Issue.record("not reported as not yet valid"); return
+    }
+}
+
 @Test func processCredentialsFormat() throws {
     let response = #"{"credentialSet":[{"assumedRoleUser":{"arn":"a","assumedRoleId":"b"},"credentials":{"accessKeyId":"AK","expiration":"2027-01-15T09:00:00Z","secretAccessKey":"SK","sessionToken":"ST"},"packedPolicySize":0,"roleArn":"r","sourceIdentity":"s"}],"subjectArn":"x"}"#
     let out = try RolesAnywhere.processCredentials(fromResponse: Data(response.utf8))
