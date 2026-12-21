@@ -11,6 +11,8 @@ class EnclaveCa < Formula
   depends_on macos: :tahoe
 
   def install
+    # Homebrew's clang shim fails under SwiftPM 6.4.4.
+    ENV.delete("CC")
     system "swift", "build", "--disable-sandbox", "-c", "release"
     bin.install ".build/release/enclave-ca"
   end
