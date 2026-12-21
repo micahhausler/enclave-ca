@@ -8,6 +8,7 @@ public enum IssuerError: Error, CustomStringConvertible {
     case csrSubjectMismatch(expected: String, got: String)
     case clientKeyNotAllowed(String)
     case caKeyMismatch
+    case notCACertificate
     case caMissingSubjectKeyIdentifier
     case leafOutlivesCA(leafNotAfter: Date, caNotAfter: Date)
     case nonPositiveDays(Int)
@@ -22,6 +23,8 @@ public enum IssuerError: Error, CustomStringConvertible {
             return "client key is \(key); it must be \(clientKeyTypes)"
         case .caKeyMismatch:
             return "CA key does not match the CA certificate's public key"
+        case .notCACertificate:
+            return "CA certificate is not a CA (no basicConstraints CA:TRUE)"
         case .caMissingSubjectKeyIdentifier:
             return "CA certificate has no Subject Key Identifier"
         case let .leafOutlivesCA(leaf, ca):
@@ -105,6 +108,9 @@ public func signLeaf(
     try checkClientKey(csr.publicKey)
     try EnclaveKey.check(caCert.publicKey)
     guard caCert.publicKey == caKey.publicKey else { throw IssuerError.caKeyMismatch }
+    guard case .isCertificateAuthority = try caCert.extensions.basicConstraints else {
+        throw IssuerError.notCACertificate
+    }
     guard let caSKI = try caCert.extensions.subjectKeyIdentifier else {
         throw IssuerError.caMissingSubjectKeyIdentifier
     }

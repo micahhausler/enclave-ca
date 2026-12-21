@@ -128,6 +128,7 @@ Leaf: signed with ML-DSA-65, for the CSR's public key, with every other field se
 Requested extensions in the CSR are ignored.
 The CSR's key is ML-DSA-65 or ML-DSA-87 (recommended), or P-384 or P-521 for hardware without ML-DSA, such as a TPM.
 `sign` refuses a CSR with any other key, whose self-signature doesn't verify, whose subject isn't exactly `CN=<name>`, or that would outlive the root.
+It also refuses a `--ca-cert` that isn't a CA certificate.
 
 These meet the [Roles Anywhere certificate requirements](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/trust-model.html).
 

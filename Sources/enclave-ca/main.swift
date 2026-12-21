@@ -106,8 +106,8 @@ func loadKey<K>(_ path: String, _ load: () throws -> K) throws -> K {
 
 func summary(_ cert: Certificate) throws -> String {
     """
-    subject:    \(cert.subject)
-    issuer:     \(cert.issuer)
+    subject:    \(printable(cert.subject.description))
+    issuer:     \(printable(cert.issuer.description))
     serial:     \(cert.serialNumber.bytes.map { String(format: "%02x", $0) }.joined(separator: ":"))
     not after:  \(cert.notValidAfter)
     sha256:     \(try fingerprint(cert))
@@ -239,7 +239,7 @@ func runTPMEnroll(_ flags: inout [String: String]) throws {
         .completing(withActivatedSecret: Array(readData(activatedPath)))
     try writeAtomic(enrollmentPath, try encodeEnrollment(done), mode: 0o644)
     print("""
-    enrolled CN=\(done.commonName)
+    enrolled CN=\(printable(done.commonName))
     EK cert sha256: \(hexSHA256(done.ekCertificate))
     AK name:        \(hex(try TPMECCPublic(tpm2bPublic: Array(done.attestationKey)).name))
     """)
@@ -286,16 +286,19 @@ func runCredentialProcess(_ flags: inout [String: String]) async throws {
     let cache = CredentialCache()
     let account = useCache ? try CredentialCache.account(keyBlob: blob, certificate: cert, params: params) : nil
     if let account {
+        var hit: Data?
         do {
-            if let hit = try cache.lookup(account) {
-                writeCredentials(hit)
-                return
-            }
+            hit = try cache.lookup(account)
         } catch {
             warn("credential cache: \(error)")
         }
+        if let hit {
+            try writeCredentials(hit)
+            return
+        }
     }
 
+    try RolesAnywhere.checkValidity(cert)
     let key = try loadKey(keyPath) { try EnclaveKey.load(blob, reason: "get AWS credentials for \(role)") }
     guard cert.publicKey == key.publicKey else {
         throw Failure("\(certPath) is not for the key in \(keyPath)")
@@ -313,21 +316,32 @@ func runCredentialProcess(_ flags: inout [String: String]) async throws {
             warn("credential cache: \(error)")
         }
     }
-    writeCredentials(out)
+    try writeCredentials(out)
 }
 
-func writeCredentials(_ json: Data) {
-    FileHandle.standardOutput.write(json)
-    FileHandle.standardOutput.write(Data("\n".utf8))
+func writeCredentials(_ json: Data) throws {
+    do {
+        try FileHandle.standardOutput.write(contentsOf: json + Data("\n".utf8))
+    } catch {
+        throw Failure("standard output: \(error.localizedDescription)")
+    }
+}
+
+/// Best effort, so an unwritable stderr doesn't change the outcome.
+func writeError(_ text: String) {
+    try? FileHandle.standardError.write(contentsOf: Data(text.utf8))
 }
 
 func warn(_ msg: String) {
-    FileHandle.standardError.write(Data("enclave-ca: \(msg)\n".utf8))
+    writeError("enclave-ca: \(printable(msg))\n")
 }
+
+// A closed pipe is a write error, not a signal.
+signal(SIGPIPE, SIG_IGN)
 
 var args = CommandLine.arguments.dropFirst()
 guard let cmd = args.popFirst() else {
-    FileHandle.standardError.write(Data(usage.utf8))
+    writeError(usage)
     exit(2)
 }
 if ["-h", "--help", "help"].contains(cmd) {
@@ -358,9 +372,9 @@ do {
     var flags = try parseFlags(args, switches: switches[cmd] ?? [])
     try await run(&flags)
 } catch let e as UsageError {
-    FileHandle.standardError.write(Data("enclave-ca: \(e)\n\n\(usage)".utf8))
+    writeError("enclave-ca: \(printable(e.description))\n\n\(usage)")
     exit(2)
 } catch {
-    FileHandle.standardError.write(Data("enclave-ca: \(error)\n".utf8))
+    warn("\(error)")
     exit(1)
 }

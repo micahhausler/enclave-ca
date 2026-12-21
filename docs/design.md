@@ -101,6 +101,8 @@ It builds the [CreateSession](https://docs.aws.amazon.com/rolesanywhere/latest/u
 
 It accepts trust anchor ARNs in the `aws` and `aws-us-gov` partitions, with a region of lowercase letters, digits, and hyphens.
 It refuses to run if the certificate's public key doesn't match the key blob.
+It refuses to sign, and doesn't prompt, when the certificate has expired or isn't valid yet.
+With `--cache`, credentials that are still fresh are returned even if the certificate has expired since.
 
 This works against the live AWS endpoint with ML-DSA-65 root and client keys, and the AWS CLI can use the credentials through `credential_process`.
 A role that isn't on the Roles Anywhere profile gets HTTP 403 and exit status 1.
