@@ -89,11 +89,33 @@ Keep 0.1 installed until every client has a certificate from a new root.
 
 Homebrew refuses to load formulae from a tap until `brew trust` marks it trusted.
 
-Each [release](https://github.com/micahhausler/enclave-ca/releases) is a source tarball and its sha256; there are no prebuilt binaries.
+Each [release](https://github.com/micahhausler/enclave-ca/releases) is a source tarball, its build info, and their sha256s; there are no prebuilt binaries.
 From a checkout, `swift build -c release` builds `.build/release/enclave-ca`.
 
 Every build is ad-hoc signed.
 `enclave-ca` needs no entitlements and no Developer ID signature, so it works without a $99-a-year [Apple Developer Program](https://developer.apple.com/programs/) membership.
+
+## Reproducible build
+
+`scripts/build.sh` builds a release binary that doesn't depend on the directory it is built in.
+A release's `BUILD-INFO.txt` names the source commit, the macOS, Xcode, Swift, and SDK versions, and the binary's sha256.
+With the same versions, this rebuilds that binary:
+
+```sh
+tar -xzf enclave-ca-X.Y.Z.tar.gz
+shasum -a 256 "$(enclave-ca-X.Y.Z/scripts/build.sh)"
+```
+
+The printed sha256 matches `binary sha256` in `BUILD-INFO.txt`.
+A different Xcode or Swift version can produce a different binary from the same source.
+A Homebrew install builds with its own flags, so its binary has a different sha256.
+
+The source tarball is `git archive` of the tagged commit, so these two commands print the same sha256 in a checkout that has the tag:
+
+```sh
+gzip -dc enclave-ca-X.Y.Z.tar.gz | shasum -a 256
+git -c tar.umask=0002 archive --prefix=enclave-ca-X.Y.Z/ vX.Y.Z | shasum -a 256
+```
 
 ## Client configuration
 

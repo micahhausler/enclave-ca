@@ -35,7 +35,7 @@ tag_exists() {
 }
 
 preflight() {
-  for c in swift git gh gh-bot shasum; do
+  for c in swift git gh gh-bot shasum xcodebuild; do
     command -v "$c" >/dev/null || die "$c isn't on PATH"
   done
   [[ $(uname -s) == Darwin ]] || die "run this on a Mac"
@@ -55,19 +55,37 @@ package() {
 
   rm -rf "$out"
   mkdir -p "$out"
-  git archive --format=tar.gz --prefix="$src_name/" -o "$out/$src_name.tar.gz" HEAD
+  # Pin what local git config could change.
+  git -c tar.umask=0002 -c tar.tar.gz.command="git archive gzip" \
+    archive --format=tar.gz --prefix="$src_name/" -o "$out/$src_name.tar.gz" HEAD
   src_sha=$(shasum -a 256 "$out/$src_name.tar.gz" | cut -d' ' -f1)
   echo "$src_sha  $src_name.tar.gz" >"$out/SHA256SUMS"
 
-  # Build the tarball the way Homebrew does.
   log "building from the source tarball"
   tar -C "$stage" -xzf "$out/$src_name.tar.gz"
-  swift build -c release --disable-sandbox --package-path "$stage/$src_name"
-  local built
-  built=$("$stage/$src_name/.build/release/enclave-ca" --version)
+  local bin built
+  bin=$("$stage/$src_name/scripts/build.sh")
+  built=$("$bin" --version)
   [[ $built == "enclave-ca $version" ]] || die "the source tarball builds \"$built\", not enclave-ca $version"
 
-  cat "$out/SHA256SUMS"
+  build_info "$bin" >"$out/BUILD-INFO.txt"
+  (cd "$out" && shasum -a 256 BUILD-INFO.txt >>SHA256SUMS)
+
+  cat "$out/BUILD-INFO.txt" "$out/SHA256SUMS"
+}
+
+build_info() {
+  cat <<EOF
+version: $version
+commit: $(git rev-parse HEAD)
+source sha256: $src_sha
+build command: scripts/build.sh
+binary sha256: $(shasum -a 256 "$1" | cut -d' ' -f1)
+macOS: $(sw_vers -productVersion) ($(sw_vers -buildVersion))
+Xcode: $(xcodebuild -version | awk 'NR == 1 { v = $2 } NR == 2 { print v " (" $3 ")" }')
+Swift: $(swift --version 2>/dev/null | sed -n 1p)
+SDK: macOS $(xcrun --sdk macosx --show-sdk-version) ($(xcrun --sdk macosx --show-sdk-build-version))
+EOF
 }
 
 publish() {
@@ -75,7 +93,7 @@ publish() {
   git tag -a "$tag" -m "enclave-ca $version"
   git push origin "$tag"
   gh release create "$tag" --repo "$repo" --verify-tag --title "enclave-ca $version" --generate-notes \
-    "$out/$src_name.tar.gz" "$out/SHA256SUMS"
+    "$out/$src_name.tar.gz" "$out/BUILD-INFO.txt" "$out/SHA256SUMS"
 
   local got
   got=$(gh release download "$tag" --repo "$repo" --pattern "$src_name.tar.gz" --output - | shasum -a 256 | cut -d' ' -f1)
