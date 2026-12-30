@@ -76,12 +76,12 @@ The [walkthrough](docs/roles-anywhere.md) has every command, and the [design doc
 
 ## Install
 
-Homebrew builds `enclave-ca` from the latest release's source:
+Homebrew installs the latest signed and notarized release:
 
 ```sh
 brew tap micahhausler/enclave-ca https://github.com/micahhausler/enclave-ca
 brew trust micahhausler/enclave-ca
-brew install enclave-ca
+brew install --cask enclave-ca
 ```
 
 Version 0.1 made P-256 keys, which later versions can't use.
@@ -89,26 +89,30 @@ Keep 0.1 installed until every client has a certificate from a new root.
 
 Homebrew refuses to load formulae from a tap until `brew trust` marks it trusted.
 
-Each [release](https://github.com/micahhausler/enclave-ca/releases) is a source tarball, its build info, and their sha256s; there are no prebuilt binaries.
+Each [release](https://github.com/micahhausler/enclave-ca/releases) has an Apple silicon binary, a source tarball, their build info, and sha256 sums.
+The binary is signed with the Developer ID of team `B4522H6493` and notarized.
 From a checkout, `swift build -c release` builds `.build/release/enclave-ca`.
 
-Every build is ad-hoc signed.
-`enclave-ca` needs no entitlements and no Developer ID signature, so it works without a $99-a-year [Apple Developer Program](https://developer.apple.com/programs/) membership.
+A build from source is ad-hoc signed.
+`enclave-ca` needs no entitlements and no Developer ID signature, so building it works without a $99-a-year [Apple Developer Program](https://developer.apple.com/programs/) membership.
 
 ## Reproducible build
 
 `scripts/build.sh` builds a release binary that doesn't depend on the directory it is built in.
-A release's `BUILD-INFO.txt` names the source commit, the macOS, Xcode, Swift, and SDK versions, and the binary's sha256.
-With the same versions, this rebuilds that binary:
+A release's `BUILD-INFO.txt` names the source commit, the macOS, Xcode, Swift, and SDK versions, and the sha256 of the binary without its signature.
+With the same versions, these commands rebuild that binary and remove its signature:
 
 ```sh
 tar -xzf enclave-ca-X.Y.Z.tar.gz
-shasum -a 256 "$(enclave-ca-X.Y.Z/scripts/build.sh)"
+cp "$(enclave-ca-X.Y.Z/scripts/build.sh)" rebuilt
+codesign -f -s - -i enclave-ca rebuilt
+codesign --remove-signature rebuilt
+shasum -a 256 rebuilt
 ```
 
-The printed sha256 matches `binary sha256` in `BUILD-INFO.txt`.
+The printed sha256 matches `unsigned binary sha256` in `BUILD-INFO.txt`.
+The same two `codesign` commands on a copy of the released binary give that sha256 too.
 A different Xcode or Swift version can produce a different binary from the same source.
-A Homebrew install builds with its own flags, so its binary has a different sha256.
 
 The source tarball is `git archive` of the tagged commit, so these two commands print the same sha256 in a checkout that has the tag:
 

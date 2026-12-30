@@ -1,14 +1,15 @@
 ---
 name: release
-description: Cut an enclave-ca release - bump Version.swift, tag, publish a source-only GitHub release, and update the Homebrew formula. Use when I say "release", "cut a release", "ship vX.Y.Z", or "tag vX.Y.Z".
+description: Cut an enclave-ca release - bump Version.swift, tag, publish a signed GitHub release, and update the Homebrew cask. Use when I say "release", "cut a release", "ship vX.Y.Z", or "tag vX.Y.Z".
 ---
 
 # Release enclave-ca
 
-A release is a `vX.Y.Z` tag on `main`, a GitHub release, and a Homebrew formula that builds that release from source.
-`scripts/release.sh` does the tag, release, and formula PR; this skill wraps it with the version bump and the checks around it.
+A release is a `vX.Y.Z` tag on `main`, a GitHub release, and a Homebrew cask that installs its signed binary.
+`scripts/release.sh` does the tag, signing, release, and cask PR; this skill wraps it with the version bump and the checks around it.
 
-The release carries no binaries, only `enclave-ca-X.Y.Z.tar.gz` (`git archive` of the tagged commit, which the formula builds), `BUILD-INFO.txt` (commit, toolchain versions, and the sha256 of the `scripts/build.sh` binary), and their `SHA256SUMS`.
+The release carries `enclave-ca-X.Y.Z.tar.gz` (`git archive` of the tagged commit), `enclave-ca-X.Y.Z-darwin-arm64.tar.gz` (built from that tarball, signed and notarized), `BUILD-INFO.txt` (commit, toolchain versions, and the unsigned binary's sha256), and `SHA256SUMS`.
+`ENCLAVE_CA_CODESIGN` names the command that signs and notarizes the macOS binary it is given.
 Releases are cut from a Mac and published as me, never from CI.
 
 ## Steps
@@ -28,21 +29,23 @@ Releases are cut from a Mac and published as me, never from CI.
    Show me the `BUILD-INFO.txt` and `SHA256SUMS` it printed and the last lines of its output.
 
 4. **Release.**
-   After my yes, run `scripts/release.sh X.Y.Z`.
-   It pushes the tag as me, creates the release, checks the uploaded source tarball's sha256, and opens the formula PR through gh-bot, which asks 1Password for approval.
-   Report the release URL and the formula PR URL.
-   Ask me to approve the formula PR; it merges itself once `unit` passes.
-   If it fails after pushing the tag, stop and report what exists (tag, release, assets, formula branch); don't delete a pushed tag or release without my say-so.
+   After my yes, open a pane for signing and wait until I've signed in to whatever the signing command needs.
+   In that pane, set `ENCLAVE_CA_CODESIGN` to my signing command and run `scripts/release.sh X.Y.Z`.
+   It signs, pushes the tag as me, creates the release, checks the uploaded tarballs' sha256, and opens the cask PR through gh-bot, which asks 1Password for approval.
+   Report the release URL and the cask PR URL.
+   Ask me to approve the cask PR; it merges itself once `unit` passes.
+   If it fails after pushing the tag, stop and report what exists (tag, release, assets, cask branch); don't delete a pushed tag or release without my say-so.
 
-5. **Verify the formula.**
-   After I say the formula PR is merged, run these and show the output:
+5. **Verify what was published.**
+   Watch the `verify-release` run for the release.
+   After I say the cask PR is merged, run these and show the output:
 
    ```
    brew update
-   brew upgrade enclave-ca
-   brew test enclave-ca
+   brew upgrade --cask enclave-ca
    enclave-ca --version
+   codesign --verify --strict --check-notarization -R=notarized -v "$(command -v enclave-ca)"
    ```
 
-   On a Mac without the tap, `brew tap micahhausler/enclave-ca https://github.com/micahhausler/enclave-ca`, `brew trust micahhausler/enclave-ca`, and `brew install enclave-ca` replace `brew upgrade`.
+   On a Mac without the tap, `brew tap micahhausler/enclave-ca https://github.com/micahhausler/enclave-ca`, `brew trust micahhausler/enclave-ca`, and `brew install --cask enclave-ca` replace `brew upgrade`.
    Then remove the local branches this release made.

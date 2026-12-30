@@ -1,0 +1,23 @@
+name: verify-release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  notarized:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - name: Published binary is notarized
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*-darwin-arm64.tar.gz'
+          tar -xzf ./*-darwin-arm64.tar.gz enclave-ca
+          codesign --verify --strict --check-notarization -R=notarized -v enclave-ca

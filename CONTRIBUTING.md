@@ -41,8 +41,8 @@ Run it before a change to signing, `credential-process`, or the CreateSession re
 - `scripts/tpm-attest.sh`: the Linux host side of TPM enrollment and attestation, using `tpm2-tools`.
 - `scripts/e2e.sh`: the end-to-end test.
 - `scripts/build.sh`: the reproducible release build; CI runs it in two directories and compares the binaries.
-- `scripts/release.sh`: tags and publishes a source-only release and opens the Homebrew formula PR; `.claude/skills/release/SKILL.md` covers the whole release.
-- `Formula/enclave-ca.rb`: the Homebrew formula, which builds the latest release from source.
+- `scripts/release.sh`: tags and publishes a signed release and opens the Homebrew cask PR; `.claude/skills/release/SKILL.md` covers the whole release.
+- `Casks/enclave-ca.rb`: the Homebrew cask, which installs the latest release's signed binary.
 - `docs/`: the [design and threat model](docs/design.md), [TPM attestation](docs/tpm-attestation.md), and the [Roles Anywhere walkthrough](docs/roles-anywhere.md).
 
 ## Conventions
