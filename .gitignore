@@ -19,3 +19,6 @@ __pycache__/
 
 # Output of scripts/release.sh.
 dist/
+
+# Per-clone agent instructions.
+CLAUDE.local.md
