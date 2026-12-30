@@ -8,7 +8,7 @@ description: Cut an enclave-ca release - bump Version.swift, tag, publish a sour
 A release is a `vX.Y.Z` tag on `main`, a GitHub release, and a Homebrew formula that builds that release from source.
 `scripts/release.sh` does the tag, release, and formula PR; this skill wraps it with the version bump and the checks around it.
 
-The release carries no binaries, only `enclave-ca-X.Y.Z.tar.gz` (`git archive` of the tagged commit, which the formula builds) and its `SHA256SUMS`.
+The release carries no binaries, only `enclave-ca-X.Y.Z.tar.gz` (`git archive` of the tagged commit, which the formula builds), `BUILD-INFO.txt` (commit, toolchain versions, and the sha256 of the `scripts/build.sh` binary), and their `SHA256SUMS`.
 Releases are cut from a Mac and published as me, never from CI.
 
 ## Steps
@@ -25,7 +25,7 @@ Releases are cut from a Mac and published as me, never from CI.
 3. **Dry run.**
    In the main checkout, `git checkout main` and `git pull --ff-only`, then run `scripts/release.sh --dry-run X.Y.Z`.
    It must finish with no warnings.
-   Show me the `SHA256SUMS` it printed and the last lines of its output.
+   Show me the `BUILD-INFO.txt` and `SHA256SUMS` it printed and the last lines of its output.
 
 4. **Release.**
    After my yes, run `scripts/release.sh X.Y.Z`.
