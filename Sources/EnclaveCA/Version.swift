@@ -1,1 +1,1 @@
-public let enclaveCAVersion = "0.2.1"
+public let enclaveCAVersion = "0.3.0"
