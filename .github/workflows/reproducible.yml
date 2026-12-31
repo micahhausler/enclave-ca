@@ -1,0 +1,38 @@
+name: reproducible
+
+# Checks that the release build is reproducible. Runs only when a build input, or this workflow, changes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Sources/**"
+      - "Package.*"
+      - "scripts/build.sh"
+      - ".github/workflows/reproducible.yml"
+  pull_request:
+    paths:
+      - "Sources/**"
+      - "Package.*"
+      - "scripts/build.sh"
+      - ".github/workflows/reproducible.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  reproducible:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build in two directories and compare
+        run: |
+          for d in "$RUNNER_TEMP/a" "$RUNNER_TEMP/b/longer path"; do
+            mkdir -p "$d"
+            git archive HEAD | tar -x -C "$d"
+            "$d/scripts/build.sh"
+          done
+          cmp "$RUNNER_TEMP/a/.build/reproducible/release/enclave-ca" \
+            "$RUNNER_TEMP/b/longer path/.build/reproducible/release/enclave-ca"
