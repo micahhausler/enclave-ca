@@ -133,7 +133,7 @@ Independent checks: `openssl verify` (OpenSSL 3.5 or later) on every issued cert
 
 | Event | Effect | Response |
 |---|---|---|
-| Mac erased, restored, replaced, or enclave reset | Key gone; no new signatures. Existing leaves keep working until they expire. | Create a new root and trust anchor, re-sign the existing CSR, delete the old anchor. |
+| Mac erased, restored, replaced, or enclave reset | Key gone; no new signatures. Existing leaves keep working until they expire. | Add a new root to the trust anchor, re-sign the existing CSRs, remove the old root. |
 | Mac stolen, locked | Key unusable without unlocking and passing user presence. | Disable the trust anchor anyway. |
 | Mac stolen with login password known | Attacker can sign (`.userPresence` accepts the password). | Disable the trust anchor; rotate the root. |
 | Malware running as you | Can ask for signatures, each needing your approval; can't extract the key. An unexpected prompt for `enclave-ca` is the warning sign. | Deny, investigate, rotate if in doubt. |
@@ -144,6 +144,19 @@ There is deliberately no backup.
 With one root and few leaves, losing the key means a new root and a short recovery, and the remaining validity of existing leaves is the time you have to do it.
 Renew leaves early so that time stays long.
 
+## Issued certificates
+
+Root: ML-DSA-65, `CA:TRUE, pathlen:0` (critical), `keyCertSign, cRLSign` (critical), SKI, random 160-bit serial.
+
+Leaf: signed with ML-DSA-65, for the CSR's public key, with every other field set by the CA (subject `CN=<name>`, or `OU=tpm-ek-pinned, CN=<name>` when TPM-attested):
+`CA:FALSE` (critical), `digitalSignature` (critical), `clientAuth`, SKI, AKI, random serial.
+Requested extensions in the CSR are ignored.
+The CSR's key is ML-DSA-65 or ML-DSA-87 (recommended), or P-384 or P-521 for hardware without ML-DSA, such as a TPM.
+`sign` refuses a CSR with any other key, whose self-signature doesn't verify, whose subject isn't exactly `CN=<name>`, or that would outlive the root.
+It also refuses a `--ca-cert` that isn't a CA certificate.
+
+These meet the [Roles Anywhere certificate requirements](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/trust-model.html).
+
 ## CSR compatibility
 
 tpm2-openssl 1.3.0 writes the CSR's outer signature algorithm as `ecdsa-with-SHA256` followed by an explicit `NULL`, which RFC 5758 §3.2 forbids and swift-certificates rejects.
@@ -152,5 +165,5 @@ That field is outside the signed `certificationRequestInfo`, so the CSR's self-s
 
 ## Not implemented
 
-CRLs: with one leaf, replacing the root and deleting the old trust anchor revokes everything at once.
+CRLs: with one leaf, replacing the root in the trust anchor revokes everything at once.
 Intermediates: the root is `pathlen:0`.
