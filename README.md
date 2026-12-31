@@ -1,82 +1,48 @@
 # enclave-ca
 
-*A tiny offline certificate authority for IAM Roles Anywhere, with its root key in a Mac's Secure Enclave.*
+*A personal certificate authority for AWS IAM Roles Anywhere, with its root key in a Mac's Secure Enclave.*
 
-[IAM Roles Anywhere](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/introduction.html) gives a machine outside AWS short-lived AWS credentials in exchange for an X.509 certificate, so the machine holds no static access keys.
-AWS trusts whatever certificate authority you register as a [trust anchor](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/trust-model.html).
-A Roles Anywhere [profile](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/getting-started.html) names the IAM roles a certificate can assume, and each role's trust policy can require a specific certificate subject through [attribute mapping](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/attribute-mapping.html).
-The machine signs a [CreateSession](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/authentication-create-session.html) request with its certificate's private key, usually through AWS's [credential helper](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html) as a [`credential_process`](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sourcing-external.html) in an AWS config file profile.
+A server or laptop outside AWS usually calls AWS with a static access key, which works for anyone who copies the credential until someone revokes it.
+[IAM Roles Anywhere](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/introduction.html) replaces static AWS credentials with a certificate, which a machine can use to get temporary credentials.
+This only improves the security posture if the private keys are protected and not exportable.
+If a client's key is an ordinary file on disk, anyone who copies it can use it until the certificate expires.
+If the certificate authority's (CA's) root key is a file on disk too, anyone who copies that can issue a certificate for any identity.
 
-Whoever can sign with the CA's key can mint a certificate for any role that trusts the anchor, which makes that key the one to protect.
-[AWS Private CA](https://aws.amazon.com/private-ca/pricing/) can hold that key, and at $400 a month per CA it fits an enterprise fleet rather than a few personal machines.
-For a home lab or a handful of machines, `enclave-ca` holds it in the Secure Enclave of the Mac you already have.
+`enclave-ca` creates a root certificate authority key inside a macOS machine's [Secure Enclave](https://support.apple.com/guide/security/the-secure-enclave-sec59b0b31ff/web), a separate processor in a Mac that can sign with a key but cannot export the key.
+Every certificate the CA signs needs your approval, with Touch ID or the login password.
+It can also create a client certificate's key in a Mac's Secure Enclave, and for Linux clients can require proof that the key resides in the host's TPM.
 
-- **The key can't leave the Mac.** The Secure Enclave generates it, and it can't be exported or copied to another device.
-- **Every signature needs you.** Each one asks for Touch ID or the login password, and one approval never covers a second signature.
-- **It signs one kind of thing.** A client-auth leaf for a single name, with every field set by the CA rather than the request.
-- **It can check the requester's key.** With TPM attestation, it signs only when a Linux host's TPM proves the key can't leave that TPM.
+Features include:
 
-`enclave-ca` also works on the other side of the exchange.
-It can hold a Mac's own Roles Anywhere client key in the Secure Enclave and act as that Mac's `credential_process`, the way a TPM key does on Linux.
+- **A macOS prompt for every certificate.** The prompt names the machine and how long the certificate lasts, and one approval never covers a second signature.
+- **Optional proof of where a Linux key lives.** The CA can check that a host's key can't leave its TPM, and an AWS role can require that check.
+- **Post-quantum signatures.** The root and Mac client keys use ML-DSA-65.
+- **Small trust footprint.** It is one Swift binary that adds only Apple's certificate libraries, and releases are signed, notarized, and [reproducible from source](docs/releases.md#reproducible-build).
 
-## How it fits together
+## How it works
+
+One Mac, the CA Mac, holds the root key and signs client certificates, or leaf certificates, for each Mac or Linux host that needs AWS access.
+AWS needs only the public root certificate, registered as a [trust anchor](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/introduction.html), which tells IAM Roles Anywhere to accept leaf certificates signed by the root.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/overview-dark@2x.png">
-  <img alt="The AWS account holds the trust anchor (ca.crt, registered once) and IAM Roles Anywhere, which checks that a leaf chains to the trust anchor and checks the role's trust policy, then returns temporary credentials. Below it, the CA Mac keeps its root key in the Secure Enclave and signs leaves with enclave-ca sign, one Touch ID prompt per signature. Under the CA Mac, a Linux host (server01, key in its TPM) and a Mac client (mac, key in its Secure Enclave) each send a CSR up and get a leaf back. The Mac client sends rolesanywhere:CreateSession, signed by its key, and gets temporary AWS credentials back; the Linux host does the same." src="docs/img/overview@2x.png" width="920">
+  <img alt="The CA Mac holds the root key in its Secure Enclave and registers ca.crt in the AWS account once, as a trust anchor. A Linux host, server01, with its key in its TPM, and a Mac client, with its key in its Secure Enclave, each send a CSR to the CA Mac and get a leaf certificate back. Each client then signs a CreateSession request to IAM Roles Anywhere, which checks that the leaf chains to the trust anchor, checks the role's trust policy, and returns temporary AWS credentials." src="docs/img/overview@2x.png" width="920">
 </picture>
 
-| Where | Key | Made by | Signs |
-| --- | --- | --- | --- |
-| The CA Mac | Root CA key, prompts on every use | `enclave-ca init` | Leaf certificates, with `enclave-ca sign` |
-| A Linux host | TPM client key | `openssl` with `tpm2-openssl` | CreateSession, with `aws_signing_helper` |
-| A Mac client | Secure Enclave client key | `enclave-ca client-key` | CreateSession, with `enclave-ca credential-process` |
-
-A Mac client can be the same Mac that holds the CA key.
-
-### What trusts what
-
-AWS issues credentials when a CreateSession request is signed by a certificate's key and that certificate chains to the trust anchor.
-The trust anchor holds the root certificate, so AWS trusts every leaf the CA Mac signs.
-Each role's trust policy narrows that to one CN through one trust anchor, and can also require `OU=tpm-ek-pinned`.
-
-The CA Mac signs only after you approve a Touch ID prompt that names the CN and validity.
-A CSR contributes only its public key and the CN it asks for, which must match the CN you pass; the CA sets every other field.
-
-With TPM attestation, the CA also trusts a Linux host's TPM, pinned once at enrollment from the EK certificate you copy off the host.
-After that, `sign` checks the TPM's signed statement that the CSR's key lives in that TPM and can't leave it, and only then marks the leaf `OU=tpm-ek-pinned`.
-
-### What lives where
-
-- **CA Mac:** `ca.key`, the root key wrapped by this Mac's Secure Enclave, useless on any other device. `ca.crt`, the public root. For each attested host, a public enrollment file and attestation.
-- **Each client:** its key, wrapped by its TPM or Secure Enclave and useless anywhere else. Its CSR, kept for renewal. Its leaf certificate.
-- **AWS:** one trust anchor, plus a role and a Roles Anywhere profile per client.
-
-The CA Mac needs no network access and keeps no inventory.
-Each key exists only as the file you pass with `--key`, and nothing records which leaves were issued.
-None of the files that move between machines are secret, but some of them need a secure channel, such as SSH with a verified host key.
-The EK certificate and AK copied at enrollment decide which TPM the CA trusts, and without attestation, the CSR decides which key gets the leaf.
-
-### How it changes over time
-
-- **Once:** create the root and register it as a trust anchor.
-- **Per client:** make a key and CSR on the client, sign it on the CA Mac, create its role and Roles Anywhere profile, and add a profile to its AWS config file.
-- **Yearly:** re-sign each client's kept CSR when the expiry notification fires. AWS and the client key stay the same.
-- **If the CA Mac dies:** there is no backup of the root key, on purpose. Existing leaves keep working until they expire, which is the time you have to create a new root and trust anchor and re-sign each CSR.
-
-The [walkthrough](docs/roles-anywhere.md) has every command, and the [design doc](docs/design.md) explains the trade-offs and the threat model.
+The CA Mac is needed only to issue and renew leaves.
+Day to day, each client gets its own credentials through the AWS CLI and SDKs' [`credential_process`](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sourcing-external.html) setting.
+A client can be a Mac, which runs `enclave-ca credential-process`, or a Linux host, where it runs AWS's `aws_signing_helper`.
 
 ## Requirements
 
-- macOS 26 or later, on an Apple silicon Mac.
-- Xcode 26 or a Swift 6.2 toolchain to build.
-- An AWS account with IAM Roles Anywhere, and the AWS CLI to create the trust anchor, role, and Roles Anywhere profile.
-- OpenSSL 3.5 or later to check certificates with `openssl verify`; macOS's own `openssl` can't read ML-DSA.
-- On Linux hosts: a TPM 2.0 with P-384, `tpm2-tools` (tested with 5.7), `tpm2-openssl`, and `aws_signing_helper`. TPM attestation also needs the TPM's P-384 EK certificate.
+- An Apple silicon Mac with macOS 26 or later, for the CA and for each Mac client
+- [Homebrew](https://brew.sh) for installation
+- For AWS access, the AWS CLI or SDK and credentials that can manage IAM roles and Roles Anywhere
+- For a Linux client, a TPM 2.0 and SSH access to the host
 
 ## Install
 
-Homebrew installs the latest signed and notarized release:
+On the CA Mac and each Mac client:
 
 ```sh
 brew tap micahhausler/enclave-ca https://github.com/micahhausler/enclave-ca
@@ -84,91 +50,125 @@ brew trust micahhausler/enclave-ca
 brew install --cask enclave-ca
 ```
 
-Version 0.1 made P-256 keys, which later versions can't use.
-Keep 0.1 installed until every client has a certificate from a new root.
+## Quick start
 
-Homebrew refuses to load formulae from a tap until `brew trust` marks it trusted.
+These steps create a CA and issue a certificate to the same Mac.
+They don't need an AWS account.
 
-Each [release](https://github.com/micahhausler/enclave-ca/releases) has an Apple silicon binary, a source tarball, their build info, and sha256 sums.
-The binary is signed with the Developer ID of team `B4522H6493` and notarized.
-From a checkout, `swift build -c release` builds `.build/release/enclave-ca`.
+1. Create the root key and certificate:
 
-A build from source is ad-hoc signed.
-`enclave-ca` needs no entitlements and no Developer ID signature, so building it works without a $99-a-year [Apple Developer Program](https://developer.apple.com/programs/) membership.
+   ```sh
+   mkdir -p ~/.aws/rolesanywhere && cd ~/.aws/rolesanywhere
+   enclave-ca init --key ca.key --cert ca.crt --cn "Home Root CA"
+   ```
 
-## Reproducible build
+2. Create a client key and its certificate signing request (CSR):
 
-`scripts/build.sh` builds a release binary that doesn't depend on the directory it is built in.
-A release's `BUILD-INFO.txt` names the source commit, the macOS, Xcode, Swift, and SDK versions, and the sha256 of the binary without its signature.
-With the same versions, these commands rebuild that binary and remove its signature:
+   ```sh
+   enclave-ca client-key --key my-mac.key --csr my-mac.csr --cn my-mac --access user-presence
+   ```
 
-```sh
-tar -xzf enclave-ca-X.Y.Z.tar.gz
-cp "$(enclave-ca-X.Y.Z/scripts/build.sh)" rebuilt
-codesign -f -s - -i enclave-ca rebuilt
-codesign --remove-signature rebuilt
-shasum -a 256 rebuilt
-```
+3. Sign the certificate:
 
-The printed sha256 matches `unsigned binary sha256` in `BUILD-INFO.txt`.
-The same two `codesign` commands on a copy of the released binary give that sha256 too.
-A different Xcode or Swift version can produce a different binary from the same source.
+   ```sh
+   enclave-ca sign --key ca.key --ca-cert ca.crt --csr my-mac.csr --cn my-mac --out my-mac.crt
+   ```
 
-The source tarball is `git archive` of the tagged commit, so these two commands print the same sha256 in a checkout that has the tag:
+In each step, macOS asks once for Touch ID or the login password.
+The private keys never leave the Secure Enclave.
+Each `.key` file is an encrypted blob that only this Mac's enclave can use, so a copy is useless on another machine.
+Keep the CSR for renewal.
 
-```sh
-gzip -dc enclave-ca-X.Y.Z.tar.gz | shasum -a 256
-git -c tar.umask=0002 archive --prefix=enclave-ca-X.Y.Z/ vX.Y.Z | shasum -a 256
-```
+## AWS setup
 
-## Client configuration
+The [Roles Anywhere walkthrough](docs/roles-anywhere.md) has the AWS commands.
+From the quick start, with `CLIENT=my-mac`:
 
-Each client gets credentials through a `credential_process` line in a profile in its AWS config file, so the AWS CLI and SDKs fetch fresh credentials whenever they need them.
-Paths must be absolute, because `credential_process` doesn't expand `~`.
+1. [Register `ca.crt` as a trust anchor](docs/roles-anywhere.md#1-root-ca-and-trust-anchor-one-time-on-the-ca-mac), once, skipping `init`.
+2. [Create a role and a Roles Anywhere profile](docs/roles-anywhere.md#3-role-and-roles-anywhere-profile-per-client-on-the-ca-mac) for the client.
+3. Add a profile to `~/.aws/config`, with absolute paths and the three ARNs from the steps above:
 
-A Linux host uses AWS's `aws_signing_helper` with its TPM key:
+   ```ini
+   [profile my-mac]
+   region = us-west-2
+   credential_process = /opt/homebrew/bin/enclave-ca credential-process --key /Users/YOU/.aws/rolesanywhere/my-mac.key --certificate /Users/YOU/.aws/rolesanywhere/my-mac.crt --trust-anchor-arn TRUST_ANCHOR_ARN --profile-arn PROFILE_ARN --role-arn ROLE_ARN --cache
+   ```
 
-```ini
-[profile client-profile]
-region = us-west-2
-credential_process = /home/you/.local/bin/aws_signing_helper credential-process --certificate /home/you/.aws/rolesanywhere/some-host.crt --private-key /home/you/.aws/rolesanywhere/some-host.tss --no-tpm-key-password --trust-anchor-arn TRUST_ANCHOR_ARN --profile-arn PROFILE_ARN --role-arn ROLE_ARN
-```
+4. Check it:
 
-A Mac uses `enclave-ca credential-process`, because `aws_signing_helper` can't use Secure Enclave keys:
+   ```sh
+   aws sts get-caller-identity --profile my-mac
+   ```
 
-```ini
-[profile mac]
-region = us-west-2
-credential_process = /opt/homebrew/bin/enclave-ca credential-process --key /Users/you/.aws/rolesanywhere/mac.key --certificate /Users/you/.aws/rolesanywhere/mac.crt --trust-anchor-arn TRUST_ANCHOR_ARN --profile-arn PROFILE_ARN --role-arn ROLE_ARN --cache
-```
+## Common tasks
 
-A Mac client key needs nothing, Touch ID or the login password, or the login password alone on every use, chosen when the key is made.
-For a key that prompts, `--cache` keeps the credentials in the login keychain until shortly before they expire, so it prompts about once per session instead of on every command.
+### Linux clients
 
-## What gets issued
+A Linux host makes its key in its TPM, where `aws_signing_helper` can use it directly, and the CA Mac signs its CSR the same way.
+The walkthrough documentation covers [the host's key and certificate](docs/roles-anywhere.md#linux-host) and [its AWS config](docs/roles-anywhere.md#linux-host-1).
 
-Root: ML-DSA-65, `CA:TRUE, pathlen:0` (critical), `keyCertSign, cRLSign` (critical), SKI, random 160-bit serial.
+With the optional [TPM attestation](docs/tpm-attestation.md), `sign` refuses a host whose TPM can't vouch for the key.
 
-Leaf: signed with ML-DSA-65, for the CSR's public key, with every other field set by the CA (subject `CN=<name>`, or `OU=tpm-ek-pinned, CN=<name>` when TPM-attested):
-`CA:FALSE` (critical), `digitalSignature` (critical), `clientAuth`, SKI, AKI, random serial.
-Requested extensions in the CSR are ignored.
-The CSR's key is ML-DSA-65 or ML-DSA-87 (recommended), or P-384 or P-521 for hardware without ML-DSA, such as a TPM.
-`sign` refuses a CSR with any other key, whose self-signature doesn't verify, whose subject isn't exactly `CN=<name>`, or that would outlive the root.
-It also refuses a `--ca-cert` that isn't a CA certificate.
+### Mac client prompts
 
-These meet the [Roles Anywhere certificate requirements](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/trust-model.html).
+`enclave-ca client-key --access` sets what each use of a Mac's client key needs, and it can't be changed later.
 
-## Docs
+| `--access` | Each use needs |
+| --- | --- |
+| `none` (default) | Nothing, for unattended jobs |
+| `user-presence` | Touch ID or the login password |
+| `passcode` | The login password |
 
-- [Design and threat model](docs/design.md): how each key is held, what TPM attestation proves, why this tool rather than `step`, `cfssl`, or 1Password, and what each failure costs.
-- [TPM attestation](docs/tpm-attestation.md): how the CA checks that a Linux host's key can't leave its TPM, and what that proves.
-- [IAM Roles Anywhere walkthrough](docs/roles-anywhere.md): a Linux host or a Mac from key to credentials, with renewal, recovery, and an emergency stop.
-- [Contributing](CONTRIBUTING.md): building, testing, and the end-to-end check against real AWS.
+The AWS CLI asks for credentials on every command, so a key that needs approval prompts every time.
+With `--cache`, `credential-process` keeps the temporary AWS credentials in the login keychain, which cuts that to about one prompt per IAM role session.
 
-## Dependencies
+### Renewal
 
-Apple's [swift-certificates](https://github.com/apple/swift-certificates) (pinned exactly in `Package.swift`), which brings in `swift-asn1` and `swift-crypto`.
-Signing goes through CryptoKit's `SecureEnclave.MLDSA65`.
+A leaf lasts one year by default, and the root ten years.
+Running `sign` again on the same leaf CSR [renews a leaf](docs/roles-anywhere.md#renewal-yearly), with no AWS changes.
+
+### Cutting off a client
+
+This CA does not create an issuance log or support creating a revocation list.
+[Disabling the client's Roles Anywhere profile](docs/roles-anywhere.md#emergency-stop-client-stolen-or-compromised), or denying its name in a role's trust policy, revokes access for a client.
+
+### Recovery
+
+By design the root key has no backup.
+If the CA Mac is lost, existing leaves work until they expire, and [recovery](docs/roles-anywhere.md#recovery-ca-key-lost-or-root-rotation-or-revoking-a-leaf) means adding a new root to the trust anchor and re-signing each client's CSR.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `init` | Creates the root key and certificate |
+| `sign` | Signs a client certificate from a CSR |
+| `client-key` | Creates a Mac client key and its CSR |
+| `credential-process` | Prints AWS credentials for a Mac client key |
+| `tpm-challenge`, `tpm-enroll` | Enroll a Linux host's TPM for attestation |
+
+`enclave-ca --help` lists every flag.
+
+## Security
+
+- **The login password can approve a signature.** Someone with your unlocked Mac and its password can sign certificates.
+- **A `none` key works for any process running as you**, and so do cached credentials until they expire.
+- **TPM attestation depends on a trusted enrollment.** Enrollment decides which TPM the CA accepts, so it runs over a secure channel, such as SSH with a verified host key.
+- **The only network request is to AWS.** `credential-process` calls Roles Anywhere, and every other command works offline.
+
+[docs/design.md](docs/design.md) covers the threat model, what each failure costs, and other tools.
+Report a vulnerability privately through the repository's Security tab.
+
+## Comparison with AWS Private CA
+
+[AWS Private CA](https://aws.amazon.com/private-ca/pricing/) can also hold a root key with IAM Roles Anywhere.
+A general-purpose CA costs $400 a month plus up to $0.75 per certificate.
+A short-lived CA costs $50 a month plus $0.058 per certificate, and its certificates last at most 7 days, so every client needs automated renewal.
+`enclave-ca` works best for a few personal machines, with certificates that last a year and are renewed by hand.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) covers building, testing, and sending changes.
 
 ## License
 

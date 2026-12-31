@@ -6,6 +6,8 @@ A Linux host keeps its key in its TPM and gets credentials through `aws_signing_
 A Mac keeps its key in its Secure Enclave and gets credentials through `enclave-ca credential-process`.
 The steps follow AWS's [getting started](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/getting-started.html) guide, with `enclave-ca` as the trust anchor's CA.
 
+The commands that manage AWS resources run on the CA Mac, with the AWS CLI, `jq`, and credentials that can manage IAM roles and Roles Anywhere.
+
 The commands use shell variables.
 Set these in each shell you run them in, on the CA Mac and on the client:
 
@@ -192,8 +194,8 @@ cat > trust.json <<EOF
     "Action": ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"],
     "Condition": {
       "StringEquals": {
-        "aws:PrincipalTag/x509Subject/CN": "$CLIENT",
-        "aws:PrincipalTag/x509Subject/OU": "tpm-ek-pinned"
+        "aws:PrincipalTag/x509Subject/OU": "tpm-ek-pinned",
+        "aws:PrincipalTag/x509Subject/CN": "$CLIENT"
       },
       "ArnEquals": {"aws:SourceArn": "$TRUST_ANCHOR_ARN"}
     }
@@ -267,7 +269,7 @@ Leave `--cache` off for a `none` key, which gains nothing from it.
 aws sts get-caller-identity --profile "$PROFILE_NAME"
 ```
 
-A daily local check that fails 30 days before expiry:
+You can run a local check that fails 30 days before expiry:
 
 ```sh
 openssl x509 -in ~/.aws/rolesanywhere/"$CLIENT.crt" -noout -checkend $((30*86400))
@@ -300,20 +302,37 @@ Clearing a TPM resets its storage hierarchy but not its endorsement seed, so the
 
 ## Recovery (CA key lost, or root rotation, or revoking a leaf)
 
-Existing leaves keep working until they expire; only new signatures are blocked.
+A trust anchor can hold more than one root, so the new root is added beside the old one.
+Certificates from both work until the old root is removed, and the trust anchor's ARN stays the same, so roles and client configs don't change.
 
-1. `enclave-ca init` on the (new) CA Mac.
-2. Create a new trust anchor.
-3. Point each role's `aws:SourceArn` at the new trust anchor.
-4. Re-sign each client's CSR and copy the cert to the client.
-5. Update `--trust-anchor-arn` in each client's `~/.aws/config` and run `get-caller-identity`.
-6. Delete the old trust anchor.
+On the CA Mac, with `AWS_PROFILE`, `AWS_REGION`, and `TRUST_ANCHOR_ARN` set as in step 1:
 
-Step 6 also revokes every cert the old root issued.
+1. Create the new root, and add it to the trust anchor:
+
+   ```sh
+   enclave-ca init --key ca-2.key --cert ca-2.crt --cn "Home Root CA 2"
+
+   aws rolesanywhere get-trust-anchor \
+     --trust-anchor-id "${TRUST_ANCHOR_ARN##*/}" \
+     --query trustAnchor.source.sourceData.x509CertificateData \
+     --output text > roots.pem
+   cat ca-2.crt >> roots.pem
+
+   aws rolesanywhere update-trust-anchor \
+     --trust-anchor-id "${TRUST_ANCHOR_ARN##*/}" \
+     --source "$(jq -n --rawfile c roots.pem '{sourceType:"CERTIFICATE_BUNDLE",sourceData:{x509CertificateData:$c}}')"
+   ```
+
+2. Sign each client's CSR with `--key ca-2.key --ca-cert ca-2.crt`, copy the cert to the client, and run `get-caller-identity` there.
+3. Remove the old root by running `update-trust-anchor` again with `ca-2.crt` in place of `roots.pem`.
+
+Step 3 also revokes every cert the old root issued.
+If someone else can sign with the old root, such as a thief who knows the Mac's login password, run step 3 before step 2.
+Clients then have no access until they get a new cert.
 
 ## Emergency stop (client stolen or compromised)
 
 1. `aws rolesanywhere disable-profile --profile-id "$PROFILE_ID"`, or
 2. add a `Deny` on `aws:PrincipalTag/x509Subject/CN` = `$CLIENT` to the role trust policy.
 
-Then make a new client key and run the recovery steps so the old cert no longer chains to a trusted anchor.
+Then make a new client key and run the recovery steps, which revoke the old cert when they remove the old root.
